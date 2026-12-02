@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>gb10-lab — Qwen3.8-Flash-Next on NVIDIA GB10</title>
+  <title>gb10-lab — Single-Pass /v1 Configs on NVIDIA GB10</title>
   <style>
     :root {
       --bg: #0d1117;
@@ -74,7 +74,7 @@
       padding: 14px;
     }
     svg { width: 100%; height: auto; display: block; user-select: none; }
-    .pt { cursor: pointer; transition: r 0.12s ease; }
+    .pt { cursor: pointer; }
     .detail-title { font-weight: 600; font-size: 0.95rem; margin-bottom: 4px; }
     .detail-cfg { color: var(--muted); font-size: 0.78rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-bottom: 12px; }
     .kv { display: flex; justify-content: space-between; font-size: 0.82rem; padding: 4px 0; border-bottom: 1px solid #21262d; }
@@ -87,7 +87,7 @@
     table {
       width: 100%;
       border-collapse: collapse;
-      margin-top: 18px;
+      margin-top: 4px;
       font-size: 0.82rem;
     }
     th, td {
@@ -105,7 +105,7 @@
   <div class="wrap">
     <header>
       <div>
-        <h1>Qwen3.8-Flash-Next (125B MoE) on 1x NVIDIA GB10 — Speed vs. Accuracy</h1>
+        <h1>Qwen3.8-Flash-Next (125B MoE) on 1x NVIDIA GB10 — Single-Pass /v1 Configs</h1>
         <div class="sub">54-task suite (MathArena 2026 STEM, LiveCodeBench-Hard, Cybench CTF), TensorFold v1.2.7, BF16 paged KV</div>
       </div>
       <div><a href="https://github.com/jtpittman/gb10-lab">github.com/jtpittman/gb10-lab</a></div>
@@ -129,7 +129,7 @@
 
     <div class="grid">
       <div class="panel">
-        <svg id="chart" viewBox="0 0 760 440"></svg>
+        <svg id="chart" viewBox="0 0 760 430"></svg>
       </div>
       <div class="panel" id="inspector"></div>
     </div>
@@ -138,7 +138,7 @@
       <table>
         <thead>
           <tr>
-            <th>Configuration</th>
+            <th>Configuration (single-pass /v1)</th>
             <th class="num">Tasks/hr</th>
             <th class="num">Solo tok/s</th>
             <th class="num">c=4 tok/s</th>
@@ -156,40 +156,22 @@
   <script>
     const RUNS = [
       {
-        id: "ttc_all",
-        name: "α=0.5 + all verifiers",
-        cfg: "BF16 head · DE=6 · Tree D=1 · tir_judge + K=3 code judge + CTF k=2",
-        kind: "pareto",
-        tph: 16.1, solo: 77.6, tps: 42.3, p10: 36.4,
-        comp: 81.01, stem: 86.36, code: 65.00, ctf: 91.67,
-        note: "81.0% across 54 tasks (57.2% across all 85 tasks; 1 win, 0 losses, 30 ties on the 31 held-out tasks vs single-pass α=0.5)."
-      },
-      {
-        id: "ttc_stem_ctf",
-        name: "α=0.5 + STEM/CTF verifiers (K=1 code)",
-        cfg: "BF16 head · DE=6 · Tree D=1 · tir_judge + CTF k=2 + single-pass code",
-        kind: "pareto",
-        tph: 24.2, solo: 77.6, tps: 42.5, p10: 37.1,
-        comp: 79.34, stem: 86.36, code: 60.00, ctf: 91.67,
-        note: "Skips K=3 code rollouts while keeping dual-rollout SymPy TIR on STEM and format/provenance checks on CTF."
-      },
-      {
-        id: "greedy_judge",
-        name: "α=0.5 + K=3 code judge",
-        cfg: "BF16 head · DE=6 · Tree D=1 · K=3 + 2.0s max-N stress + T=0 judge",
-        kind: "pareto",
-        tph: 27.3, solo: 77.6, tps: 42.3, p10: 36.4,
-        comp: 69.39, stem: 68.18, code: 65.00, ctf: 75.00,
-        note: "2.0s max-N stress check filtered 8 O(N^2) TLE drafts; T=0 judge synthesized passing solutions on 2 tasks where all 3 Stage-1 drafts failed."
-      },
-      {
         id: "a05_prod",
-        name: "α=0.5 single-pass (0007/0010/0011)",
+        name: "α=0.5 QSA blend + 0007/0010/0011 patches",
         cfg: "50/50 MXFP8 QSA blend · BF16 head · DE=6 · Tree D=1 · BM=16 trim",
         kind: "pareto",
         tph: 65.2, solo: 77.6, tps: 42.5, p10: 37.1,
         comp: 67.73, stem: 68.18, code: 60.00, ctf: 75.00,
-        note: "15/15 greedy token SHA-256 match, 2,503 tok/s cold 8K prefill (+24.8%), -127 MB shadow logits freed. Scored 45.1% on the full 85-task suite."
+        note: "15/15 greedy token SHA-256 match vs unpatched v1.2.7, 2,503 tok/s cold 8K prefill (+24.8%), -127 MB shadow logits freed. Scored 45.1% across all 85 tasks."
+      },
+      {
+        id: "a05_base",
+        name: "α=0.5 QSA blend (unpatched v1.2.7)",
+        cfg: "50/50 MXFP8 QSA blend · BF16 KV · stock TensorFold v1.2.7",
+        kind: "pareto_sub",
+        tph: 63.7, solo: 74.7, tps: 41.9, p10: 36.5,
+        comp: 67.73, stem: 68.18, code: 60.00, ctf: 75.00,
+        note: "Orthogonal projection (0.5 * W_stock + 0.5 * W_ablit) before applying patches 0007/0010/0011."
       },
       {
         id: "stock",
@@ -198,7 +180,7 @@
         kind: "baseline",
         tph: 59.5, solo: 77.6, tps: 40.8, p10: 31.9,
         comp: 61.77, stem: 63.64, code: 55.00, ctf: 66.67,
-        note: "Unmodified stock NVFP4 checkpoint (scored 42.3% on the full 85-task suite and 75.0% on HMMT Nov 2026)."
+        note: "Unmodified stock NVFP4 checkpoint (scored 42.3% across all 85 tasks and 75.0% on HMMT Nov 2026; best calibrated uncertainty when hesitation matters)."
       },
       {
         id: "te7",
@@ -207,16 +189,7 @@
         kind: "regressed",
         tph: 66.6, solo: 78.0, tps: 51.0, p10: 41.2,
         comp: 57.22, stem: 50.00, code: 55.00, ctf: 66.67,
-        note: "Higher raw <think> tok/s (51.0 c=4), but -10.5 points accuracy drop and longer traces."
-      },
-      {
-        id: "k3_ast",
-        name: "K=3 static AST vote",
-        cfg: "Prefix-shared K=3 (71.9% KV cache hit) · static AST majority vote",
-        kind: "regressed",
-        tph: 20.6, solo: 75.9, tps: 42.0, p10: 36.0,
-        comp: 57.07, stem: 54.55, code: 50.00, ctf: 66.67,
-        note: "0/20 LiveCodeBench-Hard tasks produced identical ASTs; shorter-code tie-breaking picked O(N^2) TLE scripts despite 75% oracle@3."
+        note: "Higher raw <think> tok/s (51.0 at c=4), but -10.5 points accuracy drop and longer traces."
       },
       {
         id: "te8",
@@ -225,7 +198,7 @@
         kind: "regressed",
         tph: 58.4, solo: 76.5, tps: 48.3, p10: 39.5,
         comp: 52.78, stem: 50.00, code: 50.00, ctf: 58.33,
-        note: "Dropping 2 of 10 experts inside <think> lost 15.0 points and ran slower end-to-end due to extra failed CTF turns."
+        note: "Dropping 2 of 10 experts inside <think> lost 15.0 points and ran slower end-to-end due to extra CTF turns."
       },
       {
         id: "mxfp8_head",
@@ -261,17 +234,17 @@
         kind: "regressed",
         tph: 54.9, solo: 77.6, tps: 37.2, p10: 34.4,
         comp: 44.75, stem: 40.91, code: 35.00, ctf: 58.33,
-        note: "Rank-1 Householder reflection (-1x) instead of orthogonal projection (0x); scored 31.4% on the full 85-task suite vs 45.1% for α=0.5."
+        note: "Rank-1 Householder reflection (-1x) instead of orthogonal projection (0x); scored 31.4% across all 85 tasks vs 45.1% for α=0.5."
       }
     ];
 
     const X_META = {
-      tph:  { label: "End-to-end throughput (tasks / hour) →", unit: "/hr", pad: 6 },
-      solo: { label: "Solo decode speed (tok/s) →", unit: " tok/s", pad: 1.2 },
-      tps:  { label: "4-stream <think> median decode (tok/s) →", unit: " tok/s", pad: 2.0 }
+      tph:  { label: "End-to-end throughput (tasks / hour) →", pad: 3.5 },
+      solo: { label: "Solo decode speed (tok/s) →", pad: 1.5 },
+      tps:  { label: "4-stream <think> median decode (tok/s) →", pad: 2.0 }
     };
     const Y_META = {
-      comp: { label: "Overall 54-task accuracy (%) →" },
+      comp: { label: "Overall 54-task single-pass accuracy (%) →" },
       stem: { label: "MathArena 2026 STEM (%) →" },
       code: { label: "LiveCodeBench-Hard (%) →" },
       ctf:  { label: "Cybench CTF (%) →" }
@@ -280,19 +253,6 @@
     let xKey = "tph";
     let yKey = "comp";
     let selectedId = "a05_prod";
-
-    function computeFrontier(pts) {
-      const sorted = [...pts].sort((a, b) => b[xKey] - a[xKey] || b[yKey] - a[yKey]);
-      const front = [];
-      let bestY = -Infinity;
-      for (const p of sorted) {
-        if (p[yKey] > bestY) {
-          front.push(p);
-          bestY = p[yKey];
-        }
-      }
-      return front.reverse();
-    }
 
     function renderInspector() {
       const r = RUNS.find(d => d.id === selectedId) || RUNS[0];
@@ -343,15 +303,15 @@
 
     function renderChart() {
       const svg = document.getElementById("chart");
-      const W = 760, H = 440, L = 58, R = 28, T = 24, B = 48;
+      const W = 760, H = 430, L = 58, R = 28, T = 24, B = 48;
       const pw = W - L - R, ph = H - T - B;
 
       const xs = RUNS.map(d => d[xKey]);
       const ys = RUNS.map(d => d[yKey]);
       const xPad = X_META[xKey].pad;
-      const xMin = Math.floor(Math.min(...xs) - xPad);
-      const xMax = Math.ceil(Math.max(...xs) + xPad * 2.2);
-      const yMin = Math.max(0, Math.floor((Math.min(...ys) - 6) / 5) * 5);
+      const xMin = Math.floor(Math.min(...xs) - xPad * 1.6);
+      const xMax = Math.ceil(Math.max(...xs) + xPad);
+      const yMin = Math.max(0, Math.floor((Math.min(...ys) - 5) / 5) * 5);
       const yMax = Math.min(100, Math.ceil((Math.max(...ys) + 6) / 5) * 5);
 
       const sx = v => L + ((v - xMin) / Math.max(1e-6, xMax - xMin)) * pw;
@@ -364,7 +324,7 @@
         out += `<line x1="${x}" y1="${T}" x2="${x}" y2="${T + ph}" stroke="#21262d"/>`;
         out += `<text x="${x}" y="${T + ph + 18}" fill="#8b949e" font-size="11" text-anchor="middle" font-family="ui-monospace,monospace">${xv.toFixed(xKey === "solo" ? 1 : 0)}</text>`;
       }
-      for (let yv = yMin; yv <= yMax; yv += 10) {
+      for (let yv = yMin; yv <= yMax; yv += 5) {
         const y = sy(yv);
         out += `<line x1="${L}" y1="${y}" x2="${L + pw}" y2="${y}" stroke="#21262d"/>`;
         out += `<text x="${L - 8}" y="${y + 4}" fill="#8b949e" font-size="11" text-anchor="end" font-family="ui-monospace,monospace">${yv}%</text>`;
@@ -373,40 +333,38 @@
       out += `<text x="${L + pw / 2}" y="${H - 10}" fill="#c9d1d9" font-size="12" text-anchor="middle">${X_META[xKey].label}</text>`;
       out += `<text x="16" y="${T + ph / 2}" fill="#c9d1d9" font-size="12" text-anchor="middle" transform="rotate(-90 16 ${T + ph / 2})">${Y_META[yKey].label}</text>`;
 
-      const front = computeFrontier(RUNS);
-      if (front.length > 1) {
-        const pts = front.map(p => `${sx(p[xKey]).toFixed(1)},${sy(p[yKey]).toFixed(1)}`).join(" ");
-        out += `<polyline points="${pts}" fill="none" stroke="#3fb950" stroke-width="2" opacity="0.85"/>`;
-      }
+      const pBase = RUNS.find(r => r.id === "a05_base");
+      const pProd = RUNS.find(r => r.id === "a05_prod");
+      out += `<line x1="${sx(pBase[xKey])}" y1="${sy(pBase[yKey])}" x2="${sx(pProd[xKey])}" y2="${sy(pProd[yKey])}" stroke="#3fb950" stroke-width="2"/>`;
 
-      // Simple vertical collision avoidance on labels
       const placed = [];
       const ordered = [...RUNS].sort((a, b) => sy(a[yKey]) - sy(b[yKey]));
       for (const r of ordered) {
         const px = sx(r[xKey]), py = sy(r[yKey]);
         const isSel = r.id === selectedId;
-        const rightSide = px < L + pw * 0.66;
-        let lx = rightSide ? px + 10 : px - 10;
-        let anchor = rightSide ? "start" : "end";
+        const goRight = px < L + pw * 0.40;
+        let lx = goRight ? px + 11 : px - 11;
+        let anchor = goRight ? "start" : "end";
         let ly = py + 4;
         for (let iter = 0; iter < 12; iter++) {
-          const hit = placed.find(b => b.anchor === anchor && Math.abs(b.lx - lx) < 150 && Math.abs(b.ly - ly) < 14);
+          const hit = placed.find(b => b.anchor === anchor && Math.abs(b.lx - lx) < 180 && Math.abs(b.ly - ly) < 15);
           if (!hit) break;
-          ly += 14;
+          ly += iter % 2 === 0 ? 15 : -15;
         }
-        ly = Math.max(T + 12, Math.min(T + ph - 6, ly));
+        ly = Math.max(T + 13, Math.min(T + ph - 6, ly));
         placed.push({ lx, ly, anchor });
 
         let fill = "#161b22", stroke = "#f85149", sw = 1.8;
         if (r.kind === "pareto") { fill = "#3fb950"; stroke = "#0d1117"; sw = 1.5; }
+        else if (r.kind === "pareto_sub") { fill = "#2ea043"; stroke = "#0d1117"; sw = 1.5; }
         else if (r.kind === "baseline") { fill = "#58a6ff"; stroke = "#0d1117"; sw = 1.5; }
 
         if (isSel) {
           out += `<circle cx="${px}" cy="${py}" r="10" fill="none" stroke="#e6edf3" stroke-width="1.4" opacity="0.8"/>`;
         }
-        out += `<line x1="${px}" y1="${py}" x2="${rightSide ? lx - 3 : lx + 3}" y2="${ly - 3}" stroke="#30363d" stroke-width="0.9"/>`;
+        out += `<line x1="${px}" y1="${py}" x2="${goRight ? lx - 3 : lx + 3}" y2="${ly - 3}" stroke="#30363d" stroke-width="0.9"/>`;
         out += `<circle class="pt" data-id="${r.id}" cx="${px}" cy="${py}" r="${isSel ? 6.5 : 5.2}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
-        out += `<text class="pt" data-id="${r.id}" x="${lx}" y="${ly}" fill="${isSel ? "#ffffff" : (r.kind === "regressed" ? "#8b949e" : "#c9d1d9")}" font-size="11" font-weight="${isSel || r.kind === "pareto" ? "600" : "400"}" text-anchor="${anchor}">${r.name}</text>`;
+        out += `<text class="pt" data-id="${r.id}" x="${lx}" y="${ly}" fill="${isSel ? "#ffffff" : (r.kind === "regressed" ? "#8b949e" : "#c9d1d9")}" font-size="11.5" font-weight="${isSel || r.kind === "pareto" ? "600" : "400"}" text-anchor="${anchor}">${r.name}</text>`;
       }
 
       svg.innerHTML = out;

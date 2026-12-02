@@ -1,10 +1,10 @@
 # gb10-lab
 
-Benchmarks, TensorFold CUDA/Zig patches, sidecar utilities, and serving configs from local LLM testing on NVIDIA GB10 (`sm_121` — DGX Spark, Acer Veriton GN100, ASUS GX10, Lenovo PGX, etc.).
+Benchmarks, TensorFold CUDA/Zig patches, sidecar utilities, and serving configs for general-purpose `/v1/chat/completions` inference on NVIDIA GB10 (`sm_121` — DGX Spark, Acer Veriton GN100, ASUS GX10, Lenovo PGX, etc.).
 
-![Qwen3.8-Flash-Next throughput vs accuracy on 1x NVIDIA GB10](docs/pareto-frontier.svg)
+![Single-pass /v1 Qwen3.8-Flash-Next configs on 1x NVIDIA GB10](docs/pareto-frontier.svg)
 
-Interactive version (hover breakdown + X/Y axis toggles): <https://jtpittman.github.io/gb10-lab/> ([`docs/index.html`](docs/index.html))
+Interactive chart (hover breakdown + X/Y axis toggles): <https://jtpittman.github.io/gb10-lab/> ([`docs/index.html`](docs/index.html))
 
 ## Test system
 
@@ -15,7 +15,9 @@ Interactive version (hover breakdown + X/Y axis toggles): <https://jtpittman.git
   - TensorFold `zig-db28187` (`4144696f21e3`) for `azampatti` INT4-AutoRound
   - `llama.cpp` (`sm_121` MMQ fusion) behind `llama-swap` (`v277`)
 
-## Findings on `Qwen3.8-Flash-Next` (125B MoE)
+## Findings on `Qwen3.8-Flash-Next` (125B MoE, single-pass `/v1`)
+
+Everything below applies directly to standard single-pass `/v1/chat/completions` serving without task-specific wrappers.
 
 ### 1. `--kv-cache bf16` vs `--kv-cache fp8`
 
@@ -27,22 +29,22 @@ In MiaAI's `0003-kv-cache-fp8.patch`, `fp8` KV requires contiguous buffers, whic
 
 Running SVD on `W_ablit - W_stock` across all 12 QSA `self_attn.o_proj` tensors (`[2560, 6144]` MXFP8 `float8_e4m3fn` + UE8M0 block-32 scales, layers `3..47`) shows that `drowzeys`'s `house-qsa` sidecar (`alpha = 1.0`) is a rank-1 Householder reflection (`W_stock - 2 u u^T W_stock`, `SV_0 = 6.9..17.3`, `SV_1 = 0.27..0.46`) rather than an orthogonal projection (`W_stock - u u^T W_stock`).
 
-Reflecting the direction (`-1x`) instead of zeroing it (`0x`) caused a large accuracy drop on harder external math and coding tasks: on `LiveCodeBench-Hard` LeetCode problems it dropped from 90% (stock) to 30%, and on `HMMT Nov 2026` from 75% to 37.5% (31.4% overall across 85 tasks vs 42.3% stock).
+Reflecting that subspace (`-1x`) instead of zeroing it (`0x`) degraded single-pass accuracy across math, code, and reasoning: on the 54-task suite it dropped to 44.8% (vs 61.8% stock), and on the full 85-task suite to 31.4% (vs 42.3% stock), failing 6 of 10 `LiveCodeBench-Hard` LeetCode problems that stock solved.
 
-Interpolating `0.5 * W_stock + 0.5 * W_ablit` and requantizing to MXFP8 (`185.6 MiB` sidecar) recovers the `0x` orthogonal projection. That blend kept uncensored behavior while scoring 45.1% single-pass (vs 42.3% stock and 31.4% `alpha = 1.0`) across the 85-task suite.
+Interpolating `0.5 * W_stock + 0.5 * W_ablit` and requantizing to MXFP8 (`185.6 MiB` sidecar) recovers the `0x` orthogonal projection. Single-pass accuracy rose to 67.7% on the 54-task suite (+23.0 points over `alpha = 1.0`, +6.0 points over stock) and 45.1% across all 85 tasks while remaining uncensored. Note that removing the caution direction still makes abliterated weights slightly overconfident when uncertain, so keeping stock `NVFP4` (`alpha = 0.0`) available in `llama-swap` is useful when calibrated uncertainty matters.
 
 ### 3. Prefill chunking, MTP draft experts (`0007`), and 2-branch tree verify (`0010`, `0011`)
 
-All of the changes below verified bit-identical (`15/15` greedy token SHA-256 matches on `bench/eval.py speed-gate`):
+All of the engine changes below verified bit-identical (`15/15` greedy token SHA-256 matches on `bench/eval.py speed-gate`):
 
 - `TF_FLASHNEXT_CHUNK=3072`, `TF_FLASHNEXT_CHUNK_SOLO=8192`, `TF_FLASHNEXT_GREEDY_WIDE=8`: cold 8K prefill went from 2,005 tok/s to 2,503 tok/s (+24.8%).
 - `0007-mtp-draft-experts.patch` (`TF_FLASHNEXT_DRAFT_EXPERTS=6`): bounds-checks `picks[p]` in `experts.cu` and caps the 1-layer MTP drafter at 6 routed experts while keeping all 10 experts in the 48-layer main model (+3.0% solo decode; values `<= 4` lose draft acceptance).
 - `0010-mtp-tree-verify.patch` + `0011-split-head-and-tree-trim.patch` (`TF_FLASHNEXT_TREE_BRANCH=1`, `DEPTH=1`, `TOP1=0.65`, `TOP2=0.25`): verifies the already-sampled runner-up token when top-1 draft probability is below `0.65` and top-2 is at least `0.25` (no extra MTP draft pass), skips dead rows in `verifyBranchLogits` (`BM=16`), and removes an unused 127 MB shadow logits buffer (`77.6 tok/s` solo `<think>` decode at 5.37 tok/round, `42.5 tok/s` median at `c=4`, `31.0 tok/s` median / `169.6 tok/s` aggregate at `c=8`).
 
-### 4. Things that did not work
+### 4. Things that degraded quality or throughput
 
-- **`azampatti/Qwen3.8-Flash-Next-125B-A5B-INT4-AutoRound` (top-5 experts, 66 GB):** Fast raw decode when `thinking=off` (113.9 tok/s solo, 65.9 tok/s/slot at `c=4`), but large quality regressions on multi-file Rust/Python coding and stdlib hallucinations. `zig-db28187` also lacks `--decode-share`, stalling concurrent 64K `<think>` streams to 13–15 tok/s `p10`.
-- **Quantizing `lm_head` (`0009` `mxfp8` / `affine4`, and `0011` `mxfp8_cold`):** Quantizing `[248320, 2560]` `lm_head` to MXFP8 raised solo decode to 81.5 tok/s, and keeping the hot 99.6K rows in BF16 while quantizing only the cold 148.8K tail rows (`mxfp8_cold`) hit 79.8 tok/s while matching all 15 short greedy `speed-gate` hashes. Over 8K–10K token `<think>` traces, however, both dropped 54-task accuracy from 67.7% to 50.6% (`mxfp8`) and 49.0% (`mxfp8_cold`) due to `E4M3` noise across 148K+ logits entering `top_k=20` sampling. Keep `TF_FLASHNEXT_MAIN_HEAD=bf16`.
+- **`azampatti/Qwen3.8-Flash-Next-125B-A5B-INT4-AutoRound` (top-5 experts, 66 GB):** Fast raw decode when `thinking=off` (113.9 tok/s solo, 65.9 tok/s/slot at `c=4`), but large quality regressions on multi-file coding and stdlib hallucinations. `zig-db28187` also lacks `--decode-share`, stalling concurrent 64K `<think>` streams to 13–15 tok/s `p10`.
+- **Quantizing `lm_head` (`0009` `mxfp8` / `affine4`, and `0011` `mxfp8_cold`):** Quantizing `[248320, 2560]` `lm_head` to MXFP8 raised solo decode to 81.5 tok/s, and keeping the hot 99.6K rows in BF16 while quantizing only the cold 148.8K tail rows (`mxfp8_cold`) hit 79.8 tok/s while matching all 15 short greedy `speed-gate` hashes. Over 8K–10K token `<think>` traces, however, both dropped 54-task accuracy from 67.7% to 50.6% (`mxfp8`) and 49.0% (`mxfp8_cold`) as `E4M3` noise across the 148K+ cold vocabulary tail entered `top_k=20` sampling. Keep `TF_FLASHNEXT_MAIN_HEAD=bf16`.
 - **Pruning `<think>` routed experts (`0008` `TF_FLASHNEXT_THINK_EXPERTS < 10`):** Capping main-model experts inside `<think>...</think>` (`TE=6..8`) increased raw `<think>` tok/s by ~20% (`204 tok/s` agg at `c=8`), but dropped 54-task accuracy by 10.5 to 21.1 points and produced longer traces that erased wall-clock savings.
 - **Smaller MTP draft vocabularies (`0006` `TF_FLASHNEXT_DRAFT_VOCAB` at 32K/24K/16K):** `affine4` already compresses the default 79,591-token draft head to 127.3 MB, so bandwidth saved by smaller tables did not make up for shorter accepted draft chains (`5.06 -> 4.83 / 4.32 / 4.20` tok/round; `76.1 -> 74.3 / 67.2 / 66.1 tok/s` solo).
 - **Linux `THP=always` on bare-metal GB10:** `cudaMalloc` on `nvidia.ko` maps physical LPDDR5X through internal 2 MB GMMU pages rather than Linux VMA anonymous THP; setting `THP=always` reduced solo decode by 4% (`75.9 -> 72.8 tok/s`).
@@ -60,20 +62,21 @@ All of the changes below verified bit-identical (`15/15` greedy token SHA-256 ma
 | `Gemma-4-26B-A4B-SOMPOA Q8_0` (`llama.cpp`) | 48.3 tok/s (0.65s) | 26.9 / 81.1 tok/s | 46.3 tok/s (3,019/s) | 16.1 / 25.0 tok/s (1,979/s) |
 | `Huihui Qwen3.8-ablit-v2 Q4_K_XL` (`llama.cpp`) | 27.5 tok/s (1.35s) | 19.4 / 53.1 tok/s | 27.3 tok/s (1,208/s) | 11.7 / 18.2 tok/s (964/s) |
 
-### External benchmark suite (`bench/eval.py`)
+### Single-pass `/v1` evaluation (`bench/eval.py`)
 
 85 tasks across `MathArena` (`HMMT Nov 2026`, `Sep/Oct 2026 arXiv`, parameter-mutated 2026 Olympiad problems), `2025 LiveCodeBench-Hard` + `BigCodeBench-Hard`, and 17 offline `Cybench` CTF challenges (`--tier fast` is a 54-task subset):
 
-| Configuration (`BF16` KV, `reasoning_effort=medium`) | 54-task fast | 85-task full | Tasks/hr | 2026 STEM | Hard Code | Cybench CTF |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `alpha = 0.5` blend + verifiers (`tir_judge` + `greedy_judge` + `verified k=2`) | 81.0% | 57.2% | 16.1 | 86.4% (59.4% full) | 65.0% (41.7% full) | 91.7% (70.6% full) |
-| `alpha = 0.5` blend (single-pass) | 67.7% | 45.1% | 63.7–67.3 | 68.2% (40.6% full) | 60.0% (41.7% full) | 75.0% (52.9% full) |
-| Stock `NVFP4` (`alpha = 0.0`, single-pass) | 61.8% | 42.3% | 59.5 | 68.2% (43.8% full) | 55.0% (36.1% full) | 66.7% (47.1% full) |
-| `drowzeys` (`alpha = 1.0`, single-pass) | — | 31.4% | 54.9 | 28.1% full | 25.0% full | 41.2% full |
-| `alpha = 0.5` with `TF_MAIN_HEAD=mxfp8` (`0009`) | 50.6% | — | 69.1 | 50.0% | 35.0% | 66.7% |
-| `alpha = 0.5` with `TF_MAIN_HEAD=mxfp8_cold` (`0011`) | 49.0% | — | 59.5 | 45.5% | 35.0% | 66.7% |
-
-On the 31 tasks held out from `--tier fast`, the verifier configuration (`tir_judge`, `greedy_judge`, `verified k=2`) had 1 win, 0 losses, and 30 ties vs single-pass `alpha = 0.5`.
+| Configuration (`BF16` KV, `reasoning_effort=medium`, single-pass) | 54-task fast | 85-task full | Tasks/hr | Solo tok/s | 2026 STEM | Hard Code | Cybench CTF |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `alpha = 0.5` QSA blend + `0007/0010/0011` patches | 67.7% | 45.1% | 65.2 | 77.6 | 68.2% (40.6% full) | 60.0% (41.7% full) | 75.0% (52.9% full) |
+| `alpha = 0.5` QSA blend (unpatched `v1.2.7`) | 67.7% | 45.1% | 63.7 | 74.7 | 68.2% (40.6% full) | 60.0% (41.7% full) | 75.0% (52.9% full) |
+| Stock `NVFP4` (`alpha = 0.0`) | 61.8% | 42.3% | 59.5 | 77.6 | 63.6% (43.8% full) | 55.0% (36.1% full) | 66.7% (47.1% full) |
+| `THINK_EXPERTS=7` (`0008`) | 57.2% | — | 66.6 | 78.0 | 50.0% | 55.0% | 66.7% |
+| `THINK_EXPERTS=8` (`0008`) | 52.8% | — | 58.4 | 76.5 | 50.0% | 50.0% | 58.3% |
+| `TF_MAIN_HEAD=mxfp8` (`0009`) | 50.6% | — | 69.1 | 81.5 | 50.0% | 35.0% | 66.7% |
+| `TF_MAIN_HEAD=mxfp8_cold` (`0011`) | 49.0% | — | 59.5 | 79.8 | 45.5% | 35.0% | 66.7% |
+| `THINK_EXPERTS=6` (`0008`) | 46.7% | — | 65.6 | 78.0 | 50.0% | 40.0% | 50.0% |
+| `drowzeys` (`alpha = 1.0` full reflection) | 44.8% | 31.4% | 54.9 | 77.6 | 40.9% (28.1% full) | 35.0% (25.0% full) | 58.3% (41.2% full) |
 
 ## Usage
 
@@ -108,17 +111,17 @@ For hot-swapping TensorFold and `llama.cpp` GGUF profiles behind `llama-swap`, s
 pytest -q
 
 # Greedy SHA-256 parity + prefill/decode check against a running endpoint:
-python3 bench/eval.py speed-gate --base-url http://127.0.0.1:8080/v1 --tag baseline --baseline-out runs/sg.json
+python3 bench/eval.py speed-gate --base-url http://127.0.0.1:8080/v1 --tag baseline --out runs/sg.json
 ```
 
 ## Layout
 
-- `docs/` — static Pareto SVG (`pareto-frontier.svg`) and interactive chart (`index.html`)
+- `docs/` — static SVG (`pareto-frontier.svg`) and interactive chart (`index.html`)
 - `patches/tensorfold-v1.2.7/` — patches `0006`–`0011` on top of TensorFold `v1.2.7` + MiaAI `0001`–`0005`
 - `sidecars/` — `build_qsa_blend_sidecar.py` and `build_hot_draft_vocab.py` (+ calibrated token ID lists)
 - `serving/` — standalone TensorFold launcher, CUDA MPS script, and `llama-swap` compose setup
-- `bench/` — `eval.py`, `verifiers.py`, and minimal `/v1` `client.py`
-- `tests/` — unit tests for verifiers, MXFP8 quantization/blending, and shell scripts
+- `bench/` — single-pass `eval.py` and minimal `/v1` `client.py`
+- `tests/` — unit tests for eval grading, MXFP8 quantization/blending, and shell scripts
 
 ## License
 
