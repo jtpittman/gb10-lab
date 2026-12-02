@@ -1,0 +1,17 @@
+[project]
+name = "gb10-lab"
+version = "0.1.0"
+description = "TensorFold patches, MXFP8 sidecar utilities, serving configs, and benchmarks for NVIDIA GB10 / DGX Spark (sm_121)."
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "John Pittman" }]
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+sidecars = ["torch>=2.4", "safetensors>=0.4"]
+dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["bench", "sidecars"]

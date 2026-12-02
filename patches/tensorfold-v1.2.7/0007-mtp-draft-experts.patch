@@ -1,0 +1,390 @@
+diff --git a/zig/kernels/cuda/experts.cu b/zig/kernels/cuda/experts.cu
+index 95c3dd807..5a23ffde2 100644
+--- a/zig/kernels/cuda/experts.cu
++++ b/zig/kernels/cuda/experts.cu
+@@ -208,7 +208,7 @@ __global__ void __launch_bounds__(PLAN_THREADS)
+   for (int p = tid; p < P; p += PLAN_THREADS) {
+     const int e = picks[p];
+     pk[p] = e;
+-    atomicAdd(&cnt[e], 1);
++    if (static_cast<unsigned>(e) < static_cast<unsigned>(E)) atomicAdd(&cnt[e], 1);
+   }
+   __syncthreads();
+   const int o = place_items(tid < E ? cnt[tid] : 0, E, T, items, counts);
+@@ -216,6 +216,7 @@ __global__ void __launch_bounds__(PLAN_THREADS)
+   __syncthreads();
+   for (int p = tid; p < P; p += PLAN_THREADS) {
+     const int e = pk[p];
++    if (static_cast<unsigned>(e) >= static_cast<unsigned>(E)) continue;
+     int rank = 0;
+     for (int q = 0; q < p; ++q) rank += pk[q] == e;
+     members[off[e] + rank] = p;
+@@ -236,7 +237,7 @@ __global__ void __launch_bounds__(PLAN_THREADS)
+   for (int p = tid; p < P; p += PLAN_THREADS) {
+     const int e = picks[p];
+     pk[p] = e;
+-    atomicAdd(&cnt[e], 1);
++    if (static_cast<unsigned>(e) < static_cast<unsigned>(E)) atomicAdd(&cnt[e], 1);
+   }
+   __syncthreads();
+   const int o = place_items(tid < E ? cnt[tid] : 0, E, T, items, counts);
+@@ -244,6 +245,7 @@ __global__ void __launch_bounds__(PLAN_THREADS)
+   __syncthreads();
+   for (int p = tid; p < P; p += PLAN_THREADS) {
+     const int e = pk[p];
++    if (static_cast<unsigned>(e) >= static_cast<unsigned>(E)) continue;
+     int rank = 0;
+     for (int q = 0; q < p; ++q) rank += pk[q] == e;
+     members[off[e] + rank] = p;
+@@ -257,8 +259,9 @@ __device__ __forceinline__ void rank_pairs(const int* __restrict__ picks, int P,
+   for (int e = tid; e < E; e += PLAN_THREADS) cnt[e] = 0;
+   __syncthreads();
+   const int p = blockIdx.x * PLAN_THREADS + tid;
+-  const bool ok = p < P;
+-  const int e = ok ? picks[p] : -1 - lane;
++  const int raw = p < P ? picks[p] : -1;
++  const bool ok = p < P && static_cast<unsigned>(raw) < static_cast<unsigned>(E);
++  const int e = ok ? raw : -1 - lane;
+   const unsigned same = __match_any_sync(0xffffffffu, e);
+   const int below = __popc(same & ((1u << lane) - 1u));
+   for (int w = 0; w < PLAN_THREADS / 32; ++w) {
+@@ -304,7 +307,11 @@ __global__ void __launch_bounds__(PLAN_THREADS)
+ __global__ void plan_scatter(const int* __restrict__ picks, int P, int E, const int* __restrict__ rank,
+                              const int* __restrict__ hist, int* __restrict__ members) {
+   const int p = blockIdx.x * blockDim.x + threadIdx.x;
+-  if (p < P) members[hist[(size_t)(p / PLAN_THREADS) * E + picks[p]] + rank[p]] = p;
++  if (p < P) {
++    const int e = picks[p];
++    if (static_cast<unsigned>(e) < static_cast<unsigned>(E))
++      members[hist[(size_t)(p / PLAN_THREADS) * E + e] + rank[p]] = p;
++  }
+ }
+ 
+ // plan_scatter over the first *rows rows' pairs (per a row).
+@@ -312,7 +319,11 @@ __global__ void plan_scatter_rows(const int* __restrict__ picks, int P, int E, c
+                                   const int* __restrict__ hist, int* __restrict__ members, const int* __restrict__ rows,
+                                   int per) {
+   const int p = blockIdx.x * blockDim.x + threadIdx.x;
+-  if (p < min(P, *rows * per)) members[hist[(size_t)(p / PLAN_THREADS) * E + picks[p]] + rank[p]] = p;
++  if (p < min(P, *rows * per)) {
++    const int e = picks[p];
++    if (static_cast<unsigned>(e) < static_cast<unsigned>(E))
++      members[hist[(size_t)(p / PLAN_THREADS) * E + e] + rank[p]] = p;
++  }
+ }
+ 
+ } // namespace tf_experts
+diff --git a/zig/kernels/cuda/flashnext_batch.cu b/zig/kernels/cuda/flashnext_batch.cu
+index c52f18334..adeaffc55 100644
+--- a/zig/kernels/cuda/flashnext_batch.cu
++++ b/zig/kernels/cuda/flashnext_batch.cu
+@@ -563,8 +563,10 @@ extern "C" __global__ void fn_moe_sum(const float* __restrict__ y, const float*
+     const int r = blockIdx.x, col = blockIdx.y * blockDim.x + threadIdx.x;
+     if (col >= d) return;
+     float acc = 0.0f;
+-    for (int k = 0; k < slots; ++k)
+-        acc = __fmaf_rn(y[(static_cast<long long>(r) * slots + k) * d + col], wts[r * slots + k], acc);
++    for (int k = 0; k < slots; ++k) {
++        const float w = wts[r * slots + k];
++        if (w != 0.0f) acc = __fmaf_rn(y[(static_cast<long long>(r) * slots + k) * d + col], w, acc);
++    }
+     out[static_cast<long long>(r) * d + col] = acc;
+ }
+ 
+@@ -575,12 +577,13 @@ extern "C" __global__ void fn_copy_cols(const uint16_t* __restrict__ src, long l
+     if (col < width) dst[r * dst_pitch + col] = src[r * src_pitch + col];
+ }
+ 
+-// A rank's picks as its experts' ids: first..first+local-1 become 0..local-1, any other id (the shared slot too) local.
++// A rank's picks as its experts' ids: first..first+local-1 become 0..local-1, any other id (the shared slot too) local;
++// negative sentinel picks stay -1 so grouped routing skips them on every rank.
+ extern "C" __global__ void fn_ep_picks(const int* __restrict__ picks, int* __restrict__ out, int n, int first, int local) {
+     const int i = blockIdx.x * blockDim.x + threadIdx.x;
+     if (i >= n) return;
+     const int p = picks[i];
+-    out[i] = p >= first && p < first + local ? p - first : local;
++    out[i] = p < 0 ? -1 : (p >= first && p < first + local ? p - first : local);
+ }
+ 
+ #include "flashnext_gdn_tpr.cuh"
+diff --git a/zig/kernels/cuda/flashnext_hc.cu b/zig/kernels/cuda/flashnext_hc.cu
+index 928e6fdc4..65f941cee 100644
+--- a/zig/kernels/cuda/flashnext_hc.cu
++++ b/zig/kernels/cuda/flashnext_hc.cu
+@@ -75,7 +75,8 @@ __device__ __forceinline__ void hc_writeback(const __nv_bfloat16* H, __nv_bfloat
+         float acc = 0.0f;
+         for (int k = 0; k <= TOPK; ++k) {
+             const long long at = static_cast<long long>(r) * SLOTS + k;
+-            acc = __fmaf_rn(Y[at * D + d], WTS[at], acc);
++            const float w = WTS[at];
++            if (w != 0.0f) acc = __fmaf_rn(Y[at * D + d], w, acc);
+         }
+         branch = rbf(acc);
+     }
+@@ -138,7 +139,8 @@ __device__ __forceinline__ void hc_writeback_norm(const __nv_bfloat16* H, __nv_b
+             float acc = 0.0f;
+             for (int k = 0; k <= TOPK; ++k) {
+                 const long long at = static_cast<long long>(r) * SLOTS + k;
+-                acc = __fmaf_rn(Y[at * D + d], WTS[at], acc);
++                const float w = WTS[at];
++                if (w != 0.0f) acc = __fmaf_rn(Y[at * D + d], w, acc);
+             }
+             branch = rbf(acc);
+         }
+diff --git a/zig/kernels/cuda/route_rows.cu b/zig/kernels/cuda/route_rows.cu
+index 8190cf709..477b75a0f 100644
+--- a/zig/kernels/cuda/route_rows.cu
++++ b/zig/kernels/cuda/route_rows.cu
+@@ -115,3 +115,57 @@ extern "C" __global__ void __launch_bounds__(NT) tf_route_topk(const float* __re
+         WTS[static_cast<long long>(r) * SLOTS + TOPK] = rbf(tf_sigmoid(rbf(row[NE])));
+     }
+ }
++
++// tf_route_topk capped to active_k = ROW_K ? ROW_K[r] : KEEP (clamped to 1..TOPK): top active_k softmax-renormalized,
++// slots active_k..TOPK-1 set to PICK = -1 and WTS = 0.0f so grouped routing skips their expert weight reads.
++extern "C" __global__ void __launch_bounds__(NT) tf_route_topk_cap(const float* __restrict__ L, int NL, int NE, int TOPK,
++                                                                   int KEEP, const int* __restrict__ ROW_K,
++                                                                   int* __restrict__ PICK, float* __restrict__ WTS,
++                                                                   int SLOTS, int shared) {
++    __shared__ float sv[2][NT / 32];
++    __shared__ int si[2][NT / 32];
++    const int r = blockIdx.x;
++    const int req_k = ROW_K != nullptr ? ROW_K[r] : KEEP;
++    const int active_k = req_k < 1 ? 1 : (req_k < TOPK ? req_k : TOPK);
++    const float* row = L + static_cast<long long>(r) * NL;
++    float v[MOST];
++#pragma unroll
++    for (int j = 0; j < MOST; ++j) {
++        const int i = threadIdx.x + j * NT;
++        v[j] = i < NE ? row[i] : -INFINITY;
++    }
++    float top = 0.0f, total = 0.0f, mine = 0.0f;
++    int pick = -1;
++    for (int k = 0; k < active_k; ++k) {
++        float bv = -INFINITY;
++        int bi = 0x7fffffff;
++#pragma unroll
++        for (int j = 0; j < MOST; ++j) {
++            const int i = threadIdx.x + j * NT;
++            if (v[j] > bv || (v[j] == bv && i < bi)) {
++                bv = v[j];
++                bi = i;
++            }
++        }
++        block_best(bv, bi, sv, si, k & 1);
++        if (k == 0) top = bv;
++#pragma unroll
++        for (int j = 0; j < MOST; ++j)
++            if (threadIdx.x + j * NT == bi) v[j] = -INFINITY;
++        const float ex = tf_exp(__fsub_rn(bv, top));
++        total = __fadd_rn(total, ex);
++        if (threadIdx.x == k) {
++            mine = ex;
++            pick = bi;
++        }
++    }
++    if (threadIdx.x < TOPK) {
++        const bool keep = threadIdx.x < active_k;
++        PICK[static_cast<long long>(r) * SLOTS + threadIdx.x] = keep ? pick : -1;
++        WTS[static_cast<long long>(r) * SLOTS + threadIdx.x] = keep ? rbf(__fdiv_rn(mine, total)) : 0.0f;
++    }
++    if (shared && threadIdx.x == 0) {
++        PICK[static_cast<long long>(r) * SLOTS + TOPK] = NE;
++        WTS[static_cast<long long>(r) * SLOTS + TOPK] = rbf(tf_sigmoid(rbf(row[NE])));
++    }
++}
+diff --git a/zig/src/cuda/route_rows.zig b/zig/src/cuda/route_rows.zig
+index 43cacaeb3..155edc7bc 100644
+--- a/zig/src/cuda/route_rows.zig
++++ b/zig/src/cuda/route_rows.zig
+@@ -26,12 +26,13 @@ pub const RouteRows = struct {
+     few_fn: Function,
+     wide_fn: Function,
+     topk_fn: Function,
++    topk_cap_fn: Function,
+ 
+     pub fn load(d: *const Driver) !RouteRows {
+         if (!kernels.available) return error.BuiltWithoutKernels;
+         var mod = try Module.load(d, kernels.route_rows);
+         errdefer mod.unload();
+-        const r: RouteRows = .{ .mod = mod, .logits_fn = try mod.function("tf_route_logits"), .few_fn = try mod.function("tf_route_logits_few"), .wide_fn = try mod.function("tf_route_logits_wide"), .topk_fn = try mod.function("tf_route_topk") };
++        const r: RouteRows = .{ .mod = mod, .logits_fn = try mod.function("tf_route_logits"), .few_fn = try mod.function("tf_route_logits_few"), .wide_fn = try mod.function("tf_route_logits_wide"), .topk_fn = try mod.function("tf_route_topk"), .topk_cap_fn = try mod.function("tf_route_topk_cap") };
+         try r.few_fn.allowDynamicShared(few_shared);
+         try r.wide_fn.allowDynamicShared(wide_shared);
+         return r;
+@@ -75,6 +76,22 @@ pub const RouteRows = struct {
+         a.add(@as(i32, @intFromBool(shared)));
+         try launch_.launch(g.topk_fn, .{ .grid = .{ .x = @intCast(rows), .y = 1, .z = 1 }, .block = .{ .x = 128 } }, s, &a);
+     }
++
++    /// topk capped to `keep_k` (or per-row `row_k[r]` when `row_k != 0`); dropped routed slots get pick -1 and weight 0.
++    pub fn topkCap(g: *const RouteRows, s: Stream, l: u64, ld: usize, experts: usize, top_k: usize, keep_k: usize, row_k: u64, picks: u64, wts: u64, slots: usize, rows: usize, shared: bool) !void {
++        const need = experts + @intFromBool(shared);
++        if (experts > most_experts or top_k == 0 or top_k > most_picks or top_k > experts or keep_k == 0 or keep_k > top_k or slots < top_k + @intFromBool(shared) or ld < need) return error.RowShape;
++        if (rows == 0) return;
++        var a: launch_.Args = .{};
++        a.add(l);
++        for ([_]usize{ ld, experts, top_k, keep_k }) |v| a.add(@as(i32, @intCast(v)));
++        a.add(row_k);
++        a.add(picks);
++        a.add(wts);
++        a.add(@as(i32, @intCast(slots)));
++        a.add(@as(i32, @intFromBool(shared)));
++        try launch_.launch(g.topk_cap_fn, .{ .grid = .{ .x = @intCast(rows), .y = 1, .z = 1 }, .block = .{ .x = 128 } }, s, &a);
++    }
+ };
+ 
+ test "the top-k scratch holds a 512-expert router's ten picks" {
+diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
+index 9a53515db..aeda2268f 100644
+--- a/zig/src/families/flashnext/cuda_batch.zig
++++ b/zig/src/families/flashnext/cuda_batch.zig
+@@ -455,7 +455,11 @@ pub fn Pass(comptime Tri: type) type {
+             const pairs = n * slots;
+             try self.copy(keep.moe_x, s.mixed, n * dims * 2);
+             try self.tri.routerMany(s.mixed, lw.router.ptr, s.router_l, dims, n);
+-            try self.tri.topkMany(s.router_l, s.picks, s.wts, n);
++            if (self.m.layers.len == 1 and self.k.forms.draft_experts < slots - 1) {
++                try self.tri.topkManyCap(s.router_l, s.picks, s.wts, n, self.k.forms.draft_experts, 0);
++            } else {
++                try self.tri.topkMany(s.router_l, s.picks, s.wts, n);
++            }
+             try self.copy(keep.moe_ids, s.picks, pairs * 4);
+             try self.copy(keep.moe_wts, s.wts, pairs * 4);
+             const e = experts_n + 1;
+diff --git a/zig/src/families/flashnext/cuda_batch_kernels.zig b/zig/src/families/flashnext/cuda_batch_kernels.zig
+index 678328447..952184a2b 100644
+--- a/zig/src/families/flashnext/cuda_batch_kernels.zig
++++ b/zig/src/families/flashnext/cuda_batch_kernels.zig
+@@ -42,6 +42,7 @@ pub const Forms = struct {
+     readout_rows: usize = 64, // TF_FLASHNEXT_READOUT_ROWS (maxInt: never)
+     fact_rows: usize = 64, // TF_FLASHNEXT_FACT_ROWS (maxInt: never)
+     mx_min_n: usize = 1024, // TF_FLASHNEXT_PROMPT_MX128 (0: the exact kernels in prompt passes too)
++    draft_experts: usize = 10, // TF_FLASHNEXT_DRAFT_EXPERTS (1..10; MTP head passes only)
+ 
+     pub fn resolve() Forms {
+         return .{
+@@ -51,6 +52,7 @@ pub const Forms = struct {
+             .readout_rows = @import("cuda_chunk.zig").readoutTileRows(),
+             .fact_rows = @import("cuda_nvfp4_tile.zig").factRows(),
+             .mx_min_n = @import("cuda_prompt_knobs.zig").mx128MinN(),
++            .draft_experts = @import("cuda_mtp.zig").draftExperts() catch 10,
+         };
+     }
+ };
+diff --git a/zig/src/families/flashnext/cuda_batch_state.zig b/zig/src/families/flashnext/cuda_batch_state.zig
+index 3c06ccc59..a7801a97a 100644
+--- a/zig/src/families/flashnext/cuda_batch_state.zig
++++ b/zig/src/families/flashnext/cuda_batch_state.zig
+@@ -470,6 +470,7 @@ pub const Scratch = struct {
+         s.shared_out = try s.add(gpa, d, cap * dims * 4);
+         s.moe_act = try s.add(gpa, d, pairs * moe_w * 2);
+         s.y = try s.add(gpa, d, pairs * dims * 4);
++        try s.bufs.items[s.bufs.items.len - 1].fill8(0, stream.handle);
+         s.branch = try s.add(gpa, d, cap * dims * 2);
+         s.moe_f32 = try s.add(gpa, d, cap * dims * 4);
+         s.pocket_act = try s.add(gpa, d, cap * pocket_stride * 4);
+diff --git a/zig/src/families/flashnext/cuda_glue.zig b/zig/src/families/flashnext/cuda_glue.zig
+index ecd079651..f9788f8cb 100644
+--- a/zig/src/families/flashnext/cuda_glue.zig
++++ b/zig/src/families/flashnext/cuda_glue.zig
+@@ -592,6 +592,11 @@ pub const Glue = struct {
+     pub fn topkMany(g: *const Glue, s: cuda.Stream, logits: u64, pick: u64, wts: u64, rows: usize) !void {
+         try g.route.topk(s, logits, wt.experts_n + 1, wt.experts_n, wt.slots - 1, pick, wts, wt.slots, rows, true);
+     }
++
++    /// Each row's top `keep_k` (or `row_k[r]` when `row_k != 0`) renormalized experts plus the shared slot; dropped slots -1 / 0.
++    pub fn topkManyCap(g: *const Glue, s: cuda.Stream, logits: u64, pick: u64, wts: u64, rows: usize, keep_k: usize, row_k: u64) !void {
++        try g.route.topkCap(s, logits, wt.experts_n + 1, wt.experts_n, wt.slots - 1, keep_k, row_k, pick, wts, wt.slots, rows, true);
++    }
+ };
+ 
+ test "every entry point has its own bit" {
+diff --git a/zig/src/families/flashnext/cuda_lanes_explain.zig b/zig/src/families/flashnext/cuda_lanes_explain.zig
+index c73f90225..1df424bfa 100644
+--- a/zig/src/families/flashnext/cuda_lanes_explain.zig
++++ b/zig/src/families/flashnext/cuda_lanes_explain.zig
+@@ -7,7 +7,7 @@ pub fn open(err: anyerror) ?[]const u8 {
+         error.FlashNextRanksNeedModelopt => "--tp 2 splits Flash Next's ModelOpt checkpoints only; serve this MLX checkpoint on one GPU, without --tp",
+         error.FlashNextRanksOnCapturedGlue => "--tp 2 runs Flash Next's own glue, not a captured set: set TENSORFOLD_CUDA_KERNELS=native, or serve on one GPU",
+         error.BadFlashNextKvPages, error.BadFlashNextPageTest, error.FlashNextPagesUnsupported, error.UnsupportedCheckpoint => explain(err),
+-        error.UnsupportedLearningFormat, error.TrainingOnCapturedGlue => explain(err),
++        error.BadDraftExperts, error.UnsupportedLearningFormat, error.TrainingOnCapturedGlue => explain(err),
+         else => null,
+     };
+ }
+@@ -28,6 +28,7 @@ pub fn explain(err: anyerror) ?[]const u8 {
+         error.UnsupportedLearningFormat => "--slide requires the affine 4-bit group-32 single-rank Flash Next checkpoint",
+         error.Fp8KvUnsupported => "--kv-cache fp8 runs on Flash Next's own glue on one rank: serve it without --tp, --slide or TENSORFOLD_CUDA_KERNELS, or without --kv-cache fp8",
+         error.TrainingOnCapturedGlue => "--slide trains on Flash Next's own glue: serve it without TENSORFOLD_CUDA_KERNELS",
++        error.BadDraftExperts => "TF_FLASHNEXT_DRAFT_EXPERTS takes 1..10 routed experts for the MTP draft head",
+     };
+ }
+ 
+diff --git a/zig/src/families/flashnext/cuda_lanes_load.zig b/zig/src/families/flashnext/cuda_lanes_load.zig
+index f45672225..97a160674 100644
+--- a/zig/src/families/flashnext/cuda_lanes_load.zig
++++ b/zig/src/families/flashnext/cuda_lanes_load.zig
+@@ -21,6 +21,7 @@ pub fn open(comptime F: type, gpa: std.mem.Allocator, io: std.Io, ctx: *const cu
+     // refused before the stream, the glue or a captured set loads: the largest pass, wider at --parallel 1 on one rank
+     const chunk = try @import("cuda_chunk.zig").soloRows(try prompt.chunkRows(), o.one_stream and o.tp == 1);
+     _ = try @import("cuda_modelopt_threads.zig").configured(); // TF_FLASHNEXT_LOAD_THREADS, refused before any load
++    _ = try mtp.draftExperts(); // TF_FLASHNEXT_DRAFT_EXPERTS, refused before any load
+     const mode = try config.mode(gpa, io, dir);
+     if (o.tp != 1 and mode != .modelopt) return error.FlashNextRanksNeedModelopt;
+     if (o.tp != 1 and captured != null) return error.FlashNextRanksOnCapturedGlue;
+diff --git a/zig/src/families/flashnext/cuda_launch.zig b/zig/src/families/flashnext/cuda_launch.zig
+index 10535de69..c3e7d18bd 100644
+--- a/zig/src/families/flashnext/cuda_launch.zig
++++ b/zig/src/families/flashnext/cuda_launch.zig
+@@ -453,6 +453,13 @@ pub const Tri = struct {
+         }, &.{ ci("NE", 512), ci("NL", 513), ci("TOPK", 10), ci("SLOTS", 11), ci("BLOCK", 1024), ci("SLOTP", 16) });
+     }
+ 
++    /// topkMany capped to `keep_k` (or per-row `row_k` when non-zero), with dropped routed slots set to -1 / 0.0.
++    pub fn topkManyCap(t: Tri, logits: u64, pick: u64, wts: u64, rows: usize, keep_k: usize, row_k: u64) !void {
++        if (keep_k >= 10 and row_k == 0) return t.topkMany(logits, pick, wts, rows);
++        const g = t.own orelse return error.NativeGlueRequired;
++        return g.topkManyCap(t.s, logits, pick, wts, rows, keep_k, row_k);
++    }
++
+     /// moe.router over `rows` rows at the one-row tiles (BM 16, BLOCK_E 32, BK 256), each row keeping its own bits.
+     pub fn routerMany(t: Tri, x: u64, w: u64, out: u64, x_stride: usize, rows: usize) !void {
+         if (t.glue("_router")) |g| return g.routerMany(t.s, x, w, out, x_stride, rows);
+diff --git a/zig/src/families/flashnext/cuda_mtp.zig b/zig/src/families/flashnext/cuda_mtp.zig
+index 0f05456e1..b50c78392 100644
+--- a/zig/src/families/flashnext/cuda_mtp.zig
++++ b/zig/src/families/flashnext/cuda_mtp.zig
+@@ -120,6 +120,16 @@ pub fn draftIdsIo(gpa: std.mem.Allocator, io: std.Io) ![]u32 {
+     return draftIds(gpa);
+ }
+ 
++/// Routed experts the MTP head runs per row (TF_FLASHNEXT_DRAFT_EXPERTS, 1..10; unset: all 10), beside its shared expert.
++pub fn draftExperts() !usize {
++    const raw = std.c.getenv("TF_FLASHNEXT_DRAFT_EXPERTS") orelse return wt.slots - 1;
++    const text = std.mem.trim(u8, std.mem.span(raw), " \t\r\n");
++    if (text.len == 0) return wt.slots - 1;
++    const k = std.fmt.parseInt(usize, text, 10) catch return error.BadDraftExperts;
++    if (k < 1 or k > wt.slots - 1) return error.BadDraftExperts;
++    return k;
++}
++
+ // ---- sampling ------------------------------------------------------------------------------------------------------
+ 
+ pub fn promote(bits: u16) f32 {
+@@ -231,6 +241,7 @@ pub const Head = struct {
+ 
+     pub fn init(gpa: std.mem.Allocator, io: std.Io, driver: *cuda.Driver, stream: *cuda.Stream, dir: []const u8) !*Head {
+         if (!cuda.kernels.available) return error.BuiltWithoutKernels;
++        const draft_k = try draftExperts();
+         const h = try gpa.create(Head);
+         errdefer gpa.destroy(h);
+         h.gpa = gpa;
+@@ -276,6 +287,7 @@ pub const Head = struct {
+         errdefer h.module.unload();
+         h.best_fn = try h.module.function("fn_row_best");
+         h.topk_fn = try h.module.function("fn_row_topk");
++        if (draft_k < wt.slots - 1) std.log.info("flashnext: MTP draft experts restricted to top-{d} (+1 shared)", .{draft_k});
+         return h;
+     }
+ 

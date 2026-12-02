@@ -1,0 +1,56 @@
+# llama-swap config for a single GB10 node (:8080)
+# Web UI:     http://127.0.0.1:8080/ui
+# OpenAI API: http://127.0.0.1:8080/v1
+
+healthCheckTimeout: 240
+unloadTimeout: 20
+startPort: 10001
+logLevel: info
+
+preload:
+  - "qwen3.8-flash-next-ablit-a05-bf16"
+
+models:
+  "qwen3.8-flash-next-ablit-a05-bf16":
+    name: "Qwen3.8-Flash-Next (NVFP4 + alpha=0.5 QSA blend, BF16 KV)"
+    description: "50/50 MXFP8 QSA projection blend, 8x 262K paged BF16 KV"
+    useModelName: "qwen3.8-flash-next-ablit-a05-bf16"
+    checkEndpoint: "/v1/models"
+    aliases:
+      - "Qwen3.8-Flash-Next"
+    cmd: /opt/llama/run-gb10-llm.sh tf-ablit-a05-bf16 ${PORT}
+
+  "qwen3.8-flash-next-nvfp4-bf16":
+    name: "Qwen3.8-Flash-Next (Stock NVFP4, BF16 KV)"
+    description: "Unmodified nvidia/Qwen3.8-Flash-Next-FP4-Local, 8x 262K paged BF16 KV"
+    useModelName: "qwen3.8-flash-next-nvfp4-bf16"
+    checkEndpoint: "/v1/models"
+    cmd: /opt/llama/run-gb10-llm.sh tf-nvfp4-bf16 ${PORT}
+
+  "qwen3.8-flash-next-ablit-bf16":
+    name: "Qwen3.8-Flash-Next (drowzeys alpha=1.0, BF16 KV)"
+    description: "Full house-qsa sidecar (alpha=1.0), 4x 262K paged BF16 KV"
+    useModelName: "qwen3.8-flash-next-ablit-bf16"
+    checkEndpoint: "/v1/models"
+    cmd: /opt/llama/run-gb10-llm.sh tf-ablit-bf16 ${PORT}
+
+  "huihui-qwen3.8-flash-next-ablit-v2":
+    name: "Huihui Qwen3.8-Flash-Next v2 (GGUF UD-Q4_K_XL + Vision)"
+    description: "llama.cpp GGUF with BF16 mmproj vision, --reasoning-budget 2048"
+    useModelName: "huihui-qwen3.8-flash-next-ablit-v2"
+    cmd: /opt/llama/run-gb10-llm.sh huihui ${PORT}
+
+  "gemma-4-31b-heretic":
+    name: "Gemma 4 31B Heretic (GGUF Q6_K)"
+    description: "4x 131K unified KV (~24 GB RAM)"
+    cmd: /opt/llama/run-gb10-llm.sh gemma31b ${PORT}
+
+  "gemma-4-26b-a4b-sompoa":
+    name: "Gemma 4 26B-A4B SOMPOA (GGUF Q8_0 + Vision)"
+    description: "4x 131K unified KV with F16 mmproj (~27 GB RAM)"
+    cmd: /opt/llama/run-gb10-llm.sh gemma26b ${PORT}
+
+  "hy4-flash":
+    name: "Hy4 Flash (GGUF 4-Bit-Fast + Vision + MTP)"
+    description: "262K context, draft-mtp depth 4"
+    cmd: /opt/llama/run-gb10-llm.sh hy4 ${PORT}

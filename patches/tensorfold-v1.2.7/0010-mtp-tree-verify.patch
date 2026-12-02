@@ -1,0 +1,2048 @@
+diff --git a/zig/build/flashnext_batch_host.zig b/zig/build/flashnext_batch_host.zig
+index 3b1708553..ef5f63cdd 100644
+--- a/zig/build/flashnext_batch_host.zig
++++ b/zig/build/flashnext_batch_host.zig
+@@ -51,4 +51,8 @@ pub fn tests(b: *std.Build, all: *std.Build.Step) void {
+     const plan_step = b.step("test-flashnext-mtp-plan-host", "The batched MTP head's requests fit the admitted capacity, without a device");
+     plan_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = plan })).step);
+     all.dependOn(plan_step);
++    const tree_plan = b.createModule(.{ .root_source_file = b.path("zig/src/families/flashnext/cuda_mtp_tree_plan.zig"), .target = b.graph.host, .link_libc = true });
++    const tree_plan_step = b.step("test-flashnext-mtp-tree-plan-host", "2-branch MTP tree planning, parent/depth validation, and path classification without a device");
++    tree_plan_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = tree_plan })).step);
++    all.dependOn(tree_plan_step);
+ }
+diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
+index 38db503db..5e505c16c 100644
+--- a/zig/src/families/flashnext/cuda_batch.zig
++++ b/zig/src/families/flashnext/cuda_batch.zig
+@@ -369,6 +369,7 @@ pub fn Pass(comptime Tri: type) type {
+                     self.seq = l.seq;
+                     self.pos0 = l.pos;
+                     try self.attnRows(lw, ai, pa + row0 * pn * 2, l.rows, .{ .pos = s.pos + i * 16, .q = s.q + row0 * h.q * head_dim * 2, .iq = s.iq + row0 * index_heads * index_dim * 2, .ao = s.ao + row0 * h.q * head_dim * 2 });
++                    if (l.kv_save != 0) try @import("cuda_mtp_tree.zig").saveAttnLayer(self.stream, lw.heads, l.seq, l.paged, ai, l.pos, l.rows, l.kv_save);
+                     row0 += l.rows;
+                 }
+             } else try self.attnRows(lw, ai, pa, n, .{ .pos = s.pos, .q = s.q, .iq = s.iq, .ao = s.ao });
+diff --git a/zig/src/families/flashnext/cuda_batch_lanes.zig b/zig/src/families/flashnext/cuda_batch_lanes.zig
+index e169d703f..2edd1308b 100644
+--- a/zig/src/families/flashnext/cuda_batch_lanes.zig
++++ b/zig/src/families/flashnext/cuda_batch_lanes.zig
+@@ -71,10 +71,11 @@ pub fn useAttn(pass: anytype, n: usize) bool {
+     if (wt.index_heads != 4 or pass.tri.lanesGlue() == null) return false;
+     // its launches take the whole layer's heads; a rank's half under the head split goes lane by lane
+     if (!pass.m.layers[0].heads.eql(.full)) return false;
+-    for (pass.lanes) |l| {
++    for (pass.lanes, 0..) |l, i| {
+         // fp8 caches (--kv-cache fp8) go lane by lane: the one-launch kernels read bf16 rows
+-        if (l.seq.media != null or l.seq.pg.pt != 0 or l.seq.kv != .bf16 or l.rows == 0 or l.rows > glue.ahead_rows) return false;
++        if (l.kv_save != 0 or l.seq.media != null or l.seq.pg.pt != 0 or l.seq.kv != .bf16 or l.rows == 0 or l.rows > glue.ahead_rows) return false;
+         if (l.seq.kc.len > wt.layers_n / 4 or l.seq.scores != pass.lanes[0].seq.scores or l.pos + l.rows > l.seq.cap) return false;
++        for (pass.lanes[0..i]) |prev| if (prev.seq.kc[0].ptr == l.seq.kc[0].ptr) return false;
+     }
+     return true;
+ }
+diff --git a/zig/src/families/flashnext/cuda_batch_state.zig b/zig/src/families/flashnext/cuda_batch_state.zig
+index 7dfdd1d55..8eb26ffce 100644
+--- a/zig/src/families/flashnext/cuda_batch_state.zig
++++ b/zig/src/families/flashnext/cuda_batch_state.zig
+@@ -547,7 +547,7 @@ pub const scoreStride = sizes.scoreStride;
+ pub const scoreBytes = sizes.scoreBytes;
+ 
+ /// One stream's rows in a shared pass from `pos` on its own caches, and its window's rollback, hidden rows and scores.
+-pub const Lane = struct { seq: SeqState, pos: usize, rows: usize = 1, keep: ?*const Keep = null, streams: u64 = 0, logits: u64 = 0 };
++pub const Lane = struct { seq: SeqState, pos: usize, rows: usize = 1, keep: ?*const Keep = null, streams: u64 = 0, logits: u64 = 0, kv_save: u64 = 0, paged: ?*const @import("cuda_pages.zig").Paged = null };
+ 
+ /// The engine's resident weights the pass reads.
+ pub const Model = struct {
+diff --git a/zig/src/families/flashnext/cuda_lanes.zig b/zig/src/families/flashnext/cuda_lanes.zig
+index d3fb067f4..9b83f5cae 100644
+--- a/zig/src/families/flashnext/cuda_lanes.zig
++++ b/zig/src/families/flashnext/cuda_lanes.zig
+@@ -7,6 +7,7 @@ const weights = @import("cuda_prompt_wt.zig");
+ const mtp = @import("cuda_mtp.zig");
+ const mtp_ops = @import("cuda_mtp_ops.zig");
+ const lanes_draft = @import("cuda_lanes_draft.zig");
++const tree_mod = @import("cuda_mtp_tree.zig");
+ const snap = @import("cuda_snap.zig");
+ const ranks = @import("cuda_rank_engine.zig");
+ const Glue = @import("cuda_glue.zig").Glue;
+@@ -141,6 +142,7 @@ pub fn Namespace(comptime Tri: type) type {
+             seq: prompt.Seq,
+             draft: ?mtp.Draft = null,
+             chain: mtp.Chain = .{},
++            win: tree_mod.WindowState = .linear,
+             /// The prompt's next row while its pass runs a chunk a call; null once the prompt is in.
+             filled: ?usize = 0,
+             /// Where its caches came from: the pool's lanes, or its own (the one a pool leaves beside it).
+@@ -165,6 +167,7 @@ pub fn Namespace(comptime Tri: type) type {
+             vision: ?*@import("cuda_images.zig").Vision = null,
+             ranks: ?*ranks.Session = null,
+             head: ?*mtp.Head = null,
++            tree: tree_mod.Pool = .{},
+             depth: usize = mtp.default_depth,
+             depth_greedy: usize = mtp.default_depth_greedy,
+             confidence: f64 = mtp.default_confidence,
+@@ -390,6 +393,7 @@ pub fn Namespace(comptime Tri: type) type {
+             own.parts.deinit(own.gpa);
+             own.engine.round_graph.clear();
+             own.logits.free();
++            own.tree.deinit(own.gpa);
+             if (own.head) |h| h.deinit();
+             if (own.vision) |v| v.deinit();
+             if (own.ranks) |r| r.deinit();
+@@ -474,22 +478,33 @@ pub fn Namespace(comptime Tri: type) type {
+             defer self.gpa.free(at_window);
+             const row_ids = try self.gpa.alloc([mtp.max_rows]u32, windows.len);
+             defer self.gpa.free(row_ids);
++            const parsed = try self.gpa.alloc(tree_mod.plan.ParsedWindow, windows.len);
++            defer self.gpa.free(parsed);
+             const drafted = try self.gpa.alloc(usize, windows.len);
+             defer self.gpa.free(drafted);
+             var plain: usize = 0;
+             var held: usize = 0;
++            var has_trees = false;
+             for (windows, out, 0..) |w, *o, wi| {
+-                if (w.held != 0 or w.parents != null) return error.HeldDraftsNotBuilt;
++                if (w.held != 0) return error.HeldDraftsNotBuilt;
+                 const l = try self.lane(w.stream);
+                 const rows = w.rows();
+                 if (l.draft != null) {
+                     if (rows > mtp.max_rows) return error.WindowTooWide;
+-                    for (w.positions, 0..) |p, r| if (p != l.seq.fed + 1 + r) return error.PositionMismatch;
+-                    row_ids[wi][0] = w.pending;
+-                    @memcpy(row_ids[wi][1..rows], w.tokens);
++                    parsed[wi] = try tree_mod.plan.parseWindow(w.pending, w.tokens, w.parents);
++                    if (w.positions.len != rows) return error.PositionMismatch;
++                    for (w.positions, 0..) |p, r| if (p != l.seq.fed + 1 + parsed[wi].depths[r]) return error.PositionMismatch;
++                    switch (parsed[wi].kind) {
++                        .chain => |ch| row_ids[wi] = ch.ids,
++                        .two_branch => {
++                            if (self.ranks != null or l.seq.media != null) return error.TreesNotBuilt;
++                            has_trees = true;
++                        },
++                    }
+                     drafted[held] = wi;
+                     held += 1;
+                 } else {
++                    if (w.parents != null) return error.HeldDraftsNotBuilt;
+                     if (rows != 1) return error.CannotRewind;
+                     if (w.positions[0] != l.seq.fed + 1) return error.PositionMismatch;
+                     seqs[plain] = &l.seq;
+@@ -500,7 +515,12 @@ pub fn Namespace(comptime Tri: type) type {
+                 if (w.tokens.len > 0) @memcpy(o.drafts[0..w.tokens.len], w.tokens);
+             }
+             const cap = @min(@min(envUsize("TF_FLASHNEXT_WINDOW_ROWS", mtp.round_rows), mtp.round_rows), self.engine.chunk);
+-            try @import("cuda_lanes_verify.zig").windows(self, windows, out, drafted[0..held], row_ids, cap);
++            if (has_trees) {
++                try tree_mod.verifyWindows(self, windows, out, drafted[0..held], parsed, cap);
++            } else {
++                for (drafted[0..held]) |wi| (try self.lane(windows[wi].stream)).win = .linear;
++                try @import("cuda_lanes_verify.zig").windows(self, windows, out, drafted[0..held], row_ids, cap);
++            }
+             var at: usize = 0;
+             while (at < plain) : (at += round_streams) {
+                 const n = @min(round_streams, plain - at);
+@@ -509,18 +529,22 @@ pub fn Namespace(comptime Tri: type) type {
+             for (seqs[0..plain], at_window[0..plain]) |q, wi| out[wi].sampled[0] = try self.tokenAt(q, windows[wi].stream, windows[wi].positions[0], windows[wi].masks);
+         }
+ 
+-        /// Each window keeps its first rows (a chain's prefix): the DeltaNet states replayed over them alone.
++        /// Each window keeps its accepted path (a chain prefix or 2-branch path): states replayed over kept rows alone.
+         fn keepFn(ptr: *anyopaque, windows: []const be.Window, paths: []const []const u32) anyerror!void {
+             const self = of(ptr);
+             for (windows, paths) |w, path| {
+                 if (path.len == 0 or path.len > w.rows()) return error.CannotRewind;
+-                for (path, 0..) |r, i| if (r != i) return error.CannotRewind;
+                 const l = try self.lane(w.stream);
+-                if (l.draft) |*d| try self.ops().rollback(&l.seq, d, path.len) else if (path.len != w.rows()) return error.CannotRewind;
++                if (l.draft != null) {
++                    try tree_mod.rollbackWindow(self, l, path);
++                } else {
++                    for (path, 0..) |r, i| if (r != i) return error.CannotRewind;
++                    if (path.len != w.rows()) return error.CannotRewind;
++                }
+             }
+         }
+ 
+-        /// The head absorbs the kept rows and chains the next window's drafts (Python decode.draft).
++        /// The head absorbs the kept rows and chains (or forks) the next window's drafts (Python decode.draft).
+         fn draftFn(ptr: *anyopaque, requests: []const be.DraftRequest) anyerror!void {
+             const self = of(ptr);
+             if (self.head == null) return error.NoDraftHead;
+@@ -529,47 +553,57 @@ pub fn Namespace(comptime Tri: type) type {
+             // a shared round's chains: their heads in one pass a step (the drafts each would get alone)
+             var batched: [mtp_ops.max_lanes]bool = @splat(false);
+             if (lanes_draft.batchHeads() and requests.len > 1 and requests.len <= mtp_ops.max_lanes) try lanes_draft.batched(self, requests, &batched);
++            const use_tree = self.tree.activeFor(&self.lanes, requests.len) and self.ranks == null;
++            const is_busy = lanes_draft.busy(&self.lanes);
+             for (requests, 0..) |r, ri| {
+                 if (ri < batched.len and batched[ri]) continue;
+                 if (r.lanes != null) return error.TreesNotBuilt;
+                 const l = try self.lane(r.stream);
+                 const d = if (l.draft) |*x| x else return error.NoDraftHead;
+                 // the window's kept rows: rollback is idempotent, so a later keep finds it done
+-                if (r.rows) |path| try self.ops().rollback(&l.seq, d, path.len) else {
++                if (r.rows) |path| {
++                    if (r.follow.len < path.len) return error.PositionMismatch;
++                    try tree_mod.rollbackWindow(self, l, path);
++                } else {
+                     if (d.open) try self.ops().rollback(&l.seq, d, d.rows);
++                    l.win = .linear;
+                 }
+                 if (r.position != l.seq.fed + 1) return error.PositionMismatch;
+                 // the window's rows past the cache's room cannot run: fewer drafts there
+                 const count = @min(@min(r.depth, mtp.depthFor(r.stream.sampling, self.depth, rule.greedy)), l.seq.cap - l.seq.fed - 1);
++                const stop = lanes_draft.stopFor(self, rule, r.stream.sampling);
+                 if (r.rows) |path| {
+-                    for (path, 0..) |row, i| if (row != i) return error.TreesNotBuilt;
+-                    if (r.follow.len < path.len) return error.PositionMismatch;
+-                    try self.ops().draft(d, r.follow[0..path.len], d.streams.ptr, r.position, count, r.stream.sampling, lanes_draft.stopFor(self, rule, r.stream.sampling), &l.chain);
++                    if (use_tree and d.media == null) {
++                        try tree_mod.draftOne(self.ops(), &self.tree, d, r.follow[0..path.len], d.streams.ptr, r.position, count, r.stream.sampling, stop, requests.len, is_busy, &l.chain);
++                    } else {
++                        try self.ops().draft(d, r.follow[0..path.len], d.streams.ptr, r.position, count, r.stream.sampling, stop, &l.chain);
++                    }
+                 } else {
+                     const first = self.value(r.first orelse return error.NoFirstToken);
+-                    try self.ops().draft(d, &.{first}, d.prompt_last, r.position, count, r.stream.sampling, lanes_draft.stopFor(self, rule, r.stream.sampling), &l.chain);
++                    if (use_tree and d.media == null) {
++                        try tree_mod.draftOne(self.ops(), &self.tree, d, &.{first}, d.prompt_last, r.position, count, r.stream.sampling, stop, requests.len, is_busy, &l.chain);
++                    } else {
++                        try self.ops().draft(d, &.{first}, d.prompt_last, r.position, count, r.stream.sampling, stop, &l.chain);
++                    }
+                 }
+             }
+         }
+ 
+-        /// The held chain as host tokens: the round loop verifies them as it would copied ones.
++        /// The held chain (or 2-branch tree) as host tokens: the round loop verifies them as it would copied ones.
+         fn treeFn(ptr: *anyopaque, s: *lanes.Stream, gpa: std.mem.Allocator) anyerror!?lanes.stream.Held {
+             const self = of(ptr);
+             const l = try self.lane(s);
+             if (l.draft == null) return null;
++            if (l.chain.branch_n > 0) return try tree_mod.heldOf(&l.chain, gpa);
+             return .{ .count = @intCast(l.chain.n), .tokens = try gpa.dupe(u32, l.chain.slice()) };
+         }
+ 
+-        /// Each held draft's chain chance under the head (windows.nodeChances): p1 * ... * pj at temperature 1.
++        /// Each held draft's landing chance under the head (windows.nodeChances): cumulative along its branch at T=1.
+         fn probabilitiesFn(ptr: *anyopaque, s: *lanes.Stream, out: []f64) anyerror!bool {
+             const self = of(ptr);
+             const l = try self.lane(s);
+-            if (l.draft == null or out.len > l.chain.n) return false;
+-            var chance: f64 = 1;
+-            for (out, l.chain.probs[0..out.len]) |*o, p| {
+-                chance *= p;
+-                o.* = chance;
+-            }
++            if (l.draft == null or out.len > l.chain.count()) return false;
++            tree_mod.nodeChances(&l.chain, out);
+             return true;
+         }
+ 
+@@ -595,7 +629,7 @@ pub fn Namespace(comptime Tri: type) type {
+             // every driver entry point undefined: the refusal must come before the first call
+             var driver: cuda.Driver = undefined;
+             const ctx: cuda.Context = .{ .d = &driver, .device = 0, .handle = null };
+-            for ([_]struct { [*:0]const u8, [*:0]const u8, anyerror }{ .{ "TF_FLASHNEXT_CHUNK", "0", error.BadChunk }, .{ "TF_FLASHNEXT_CHUNK", "16385", error.BadChunk }, .{ "TF_FLASHNEXT_CHUNK", "4k", error.BadChunk }, .{ "TF_FLASHNEXT_CHUNK_SOLO", "1024", error.BadChunk }, .{ "TF_FLASHNEXT_LOAD_THREADS", "0", error.BadLoadThreads }, .{ "TF_FLASHNEXT_LOAD_THREADS", "33", error.BadLoadThreads }, .{ "TF_FLASHNEXT_LOAD_THREADS", "8x", error.BadLoadThreads } }) |bad| {
++            for ([_]struct { [*:0]const u8, [*:0]const u8, anyerror }{ .{ "TF_FLASHNEXT_CHUNK", "0", error.BadChunk }, .{ "TF_FLASHNEXT_CHUNK", "16385", error.BadChunk }, .{ "TF_FLASHNEXT_CHUNK", "4k", error.BadChunk }, .{ "TF_FLASHNEXT_CHUNK_SOLO", "1024", error.BadChunk }, .{ "TF_FLASHNEXT_LOAD_THREADS", "0", error.BadLoadThreads }, .{ "TF_FLASHNEXT_LOAD_THREADS", "33", error.BadLoadThreads }, .{ "TF_FLASHNEXT_LOAD_THREADS", "8x", error.BadLoadThreads }, .{ "TF_FLASHNEXT_TREE_BRANCH", "2", error.BadTreeConfig }, .{ "TF_FLASHNEXT_TREE_MAX_WIDTH", "9", error.BadTreeConfig } }) |bad| {
+                 _ = env.setenv(bad[0], bad[1], 1);
+                 defer _ = env.unsetenv(bad[0]);
+                 try std.testing.expectError(bad[2], open(std.testing.allocator, std.testing.io, &ctx, "no-such-checkpoint", null, .{ .context = 4096, .drafts = true }));
+diff --git a/zig/src/families/flashnext/cuda_lanes_draft.zig b/zig/src/families/flashnext/cuda_lanes_draft.zig
+index 73ca22719..dfeca4c2f 100644
+--- a/zig/src/families/flashnext/cuda_lanes_draft.zig
++++ b/zig/src/families/flashnext/cuda_lanes_draft.zig
+@@ -3,6 +3,7 @@ const std = @import("std");
+ const lanes = @import("lanes");
+ const mtp = @import("cuda_mtp.zig");
+ const mtp_ops = @import("cuda_mtp_ops.zig");
++const tree_mod = @import("cuda_mtp_tree.zig");
+ const be = lanes.backend;
+ 
+ /// TF_FLASHNEXT_BATCH_HEADS=0 drafts a shared round's streams one at a time (the batched head gives the same drafts).
+@@ -83,11 +84,11 @@ pub fn batched(self: anytype, requests: []const be.DraftRequest, done: []bool) !
+         const d = if (l.draft) |*x| x else continue;
+         if (d.media != null) continue;
+         if (r.rows) |path| {
+-            for (path, 0..) |row, i| if (row != i) return error.TreesNotBuilt;
+             if (r.follow.len < path.len) return error.PositionMismatch;
+-        }
+-        if (r.rows) |path| try self.ops().rollback(&l.seq, d, path.len) else {
++            try tree_mod.rollbackWindow(self, l, path);
++        } else {
+             if (d.open) try self.ops().rollback(&l.seq, d, d.rows);
++            l.win = .linear;
+         }
+         if (r.position != l.seq.fed + 1) return error.PositionMismatch;
+         const room = l.seq.cap - l.seq.fed - 1;
+@@ -112,7 +113,11 @@ pub fn batched(self: anytype, requests: []const be.DraftRequest, done: []bool) !
+         // one stream: it drafts alone below (its rollback is idempotent)
+         return;
+     }
+-    try self.ops().draftMany(ds[0..n], nexts[0..n], rows[0..n], counts[0..n], positions[0..n], sms[0..n], stops[0..n], outs[0..n]);
++    if (self.tree.activeFor(&self.lanes, requests.len) and self.ranks == null) {
++        try tree_mod.draftMany(self.ops(), &self.tree, ds[0..n], nexts[0..n], rows[0..n], counts[0..n], positions[0..n], sms[0..n], stops[0..n], requests.len, busy(&self.lanes), outs[0..n]);
++    } else {
++        try self.ops().draftMany(ds[0..n], nexts[0..n], rows[0..n], counts[0..n], positions[0..n], sms[0..n], stops[0..n], outs[0..n]);
++    }
+     for (which[0..n]) |ri| done[ri] = true;
+ }
+ 
+@@ -123,7 +128,7 @@ pub fn depthLog(self: anytype, requests: []const be.DraftRequest) void {
+     const w = @min(requests.len, 5) - 1;
+     for (requests) |r| {
+         const l = self.lane(r.stream) catch continue;
+-        depth_hist[w][@min(l.chain.n, max_hist - 1)] += 1;
++        depth_hist[w][@min(l.chain.count(), max_hist - 1)] += 1;
+     }
+     depth_calls += 1;
+     if (depth_calls % 200 != 0) return;
+diff --git a/zig/src/families/flashnext/cuda_lanes_explain.zig b/zig/src/families/flashnext/cuda_lanes_explain.zig
+index e95d8a0b7..2b31deb21 100644
+--- a/zig/src/families/flashnext/cuda_lanes_explain.zig
++++ b/zig/src/families/flashnext/cuda_lanes_explain.zig
+@@ -3,6 +3,7 @@
+ /// A load this engine refuses before it serves, in words (cuda.zig asks with no engine: `explains_open`).
+ pub fn open(err: anyerror) ?[]const u8 {
+     return switch (err) {
++        error.BadTreeConfig => explain(err),
+         error.FlashNextRanksOverTwo => "Flash Next on CUDA runs on one GPU or at --tp 2 (two ranks): serve with --tp 1 or --tp 2",
+         error.FlashNextRanksNeedModelopt => "--tp 2 splits Flash Next's ModelOpt checkpoints only; serve this MLX checkpoint on one GPU, without --tp",
+         error.FlashNextRanksOnCapturedGlue => "--tp 2 runs Flash Next's own glue, not a captured set: set TENSORFOLD_CUDA_KERNELS=native, or serve on one GPU",
+@@ -17,6 +18,7 @@ pub fn explain(err: anyerror) ?[]const u8 {
+     return switch (err) {
+         error.PromptTooLong => "the prompt and its reply exceed this server's context window: shorten it or lower max_tokens",
+         error.OutOfDeviceMemory => "the GPU had no memory left for this request's caches: retry once another request ends",
++        error.BadTreeConfig => "TF_FLASHNEXT_TREE_BRANCH takes 0 or 1, _MAX_WIDTH 1..8, _DEPTH 1..15, and _TOP1/_TOP2 probabilities in (0, 1]",
+         error.BadFlashNextKvPages, error.BadFlashNextPageTest => "TF_FLASHNEXT_KV_PAGES and _PAGE_TEST take positions a page, a multiple of 4",
+         error.FlashNextPagesUnsupported => "TF_FLASHNEXT_KV_PAGES needs one rank, our own glue and no --slide: unset it",
+         error.UnsupportedCheckpoint => "the checkpoint differs from the supported Flash Next CUDA layout; the log names its config field",
+diff --git a/zig/src/families/flashnext/cuda_lanes_load.zig b/zig/src/families/flashnext/cuda_lanes_load.zig
+index b96a34193..7c06e6f0b 100644
+--- a/zig/src/families/flashnext/cuda_lanes_load.zig
++++ b/zig/src/families/flashnext/cuda_lanes_load.zig
+@@ -18,6 +18,7 @@ pub fn open(comptime F: type, gpa: std.mem.Allocator, io: std.Io, ctx: *const cu
+     if (o.segments != 1) return error.UnsupportedOption;
+     if (o.tp != 1 and o.tp != 2) return error.FlashNextRanksOverTwo;
+     if (o.rank >= o.tp) return error.BadRank;
++    const tree_cfg = try @import("cuda_mtp_tree_plan.zig").Config.resolve(); // TF_FLASHNEXT_TREE_*, refused before any load
+     // refused before the stream, the glue or a captured set loads: the largest pass, wider at --parallel 1 on one rank
+     const chunk = try @import("cuda_chunk.zig").soloRows(try prompt.chunkRows(), o.one_stream and o.tp == 1);
+     _ = try @import("cuda_modelopt_threads.zig").configured(); // TF_FLASHNEXT_LOAD_THREADS, refused before any load
+@@ -94,6 +95,11 @@ pub fn open(comptime F: type, gpa: std.mem.Allocator, io: std.Io, ctx: *const cu
+         if (std.c.getenv("TF_FLASHNEXT_CONFIDENCE")) |v| own.confidence = std.fmt.parseFloat(f64, std.mem.span(v)) catch mtp.default_confidence;
+     }
+     errdefer if (own.head) |h| h.deinit();
++    if (own.head != null and tree_cfg.enabled and o.tp == 1 and !o.slide) {
++        own.tree = try @import("cuda_mtp_tree.zig").Pool.init(gpa, driver, own.stream, own.engine.heads, own.engine.kv, tree_cfg);
++        std.log.info("flashnext: 2-branch tree MTP verification enabled (max_width={d})", .{tree_cfg.max_width});
++    }
++    errdefer own.tree.deinit(gpa);
+     @import("cuda_prompt_wt.zig").dropPageCache(io, dir, e.ngram.files.items);
+     const window = @min(o.context + mtp.max_rows, prompt.max_tokens);
+     // and an attention block's block scores at the window (64 MiB at 262,144 tokens)
+diff --git a/zig/src/families/flashnext/cuda_lanes_snap.zig b/zig/src/families/flashnext/cuda_lanes_snap.zig
+index a1fe81cb3..f5b393eb7 100644
+--- a/zig/src/families/flashnext/cuda_lanes_snap.zig
++++ b/zig/src/families/flashnext/cuda_lanes_snap.zig
+@@ -84,8 +84,13 @@ pub fn Snaps(comptime Cuda: type) type {
+             const self = of(ptr);
+             const s: *lanes.Stream = @ptrCast(@alignCast(owner orelse return error.NoStream));
+             const l = try self.lane(s);
+-            if (self.ranks) |r| return r.restore(&l.seq, if (l.draft) |*d| d else null, @ptrCast(@alignCast(saved)));
+-            try snap.restore(self.stream, &l.seq, if (l.draft) |*d| d else null, @ptrCast(@alignCast(saved)));
++            if (self.ranks) |r| {
++                try r.restore(&l.seq, if (l.draft) |*d| d else null, @ptrCast(@alignCast(saved)));
++            } else {
++                try snap.restore(self.stream, &l.seq, if (l.draft) |*d| d else null, @ptrCast(@alignCast(saved)));
++            }
++            l.chain.clear();
++            l.win = .linear;
+         }
+ 
+         pub fn drop(ptr: *anyopaque, saved: *anyopaque) void {
+diff --git a/zig/src/families/flashnext/cuda_mtp.zig b/zig/src/families/flashnext/cuda_mtp.zig
+index b50c78392..121e52762 100644
+--- a/zig/src/families/flashnext/cuda_mtp.zig
++++ b/zig/src/families/flashnext/cuda_mtp.zig
+@@ -456,4 +456,5 @@ test "draft chains fit one verify window while the default stays six" {
+ 
+ test {
+     _ = @import("cuda_mtp_nonfinite_test.zig");
++    _ = @import("cuda_mtp_tree_plan.zig");
+ }
+diff --git a/zig/src/families/flashnext/cuda_mtp_draft.zig b/zig/src/families/flashnext/cuda_mtp_draft.zig
+index 474a8c9f6..19b38824c 100644
+--- a/zig/src/families/flashnext/cuda_mtp_draft.zig
++++ b/zig/src/families/flashnext/cuda_mtp_draft.zig
+@@ -45,15 +45,29 @@ pub fn headFormat(main: kv_format.Kv, cap: usize, window: usize, draft_n: usize,
+ /// One draft and its temperature-1 probability under the head.
+ pub const Pick = struct { token: u32, prob: f64 };
+ 
+-/// A chain of drafts the head holds for the next window.
++/// A chain of drafts (and optional secondary branch from `fork`) the head holds for the next window.
+ pub const Chain = struct {
+     tokens: [max_chain]u32 = undefined,
+     probs: [max_chain]f64 = undefined,
+     n: usize = 0,
++    fork: usize = 0,
++    branch_tokens: [max_chain]u32 = undefined,
++    branch_probs: [max_chain]f64 = undefined,
++    branch_n: usize = 0,
++
++    pub fn clear(c: *Chain) void {
++        c.n = 0;
++        c.fork = 0;
++        c.branch_n = 0;
++    }
+ 
+     pub fn slice(c: *const Chain) []const u32 {
+         return c.tokens[0..c.n];
+     }
++
++    pub fn count(c: *const Chain) usize {
++        return c.n + c.branch_n;
++    }
+ };
+ 
+ /// A sequence's head cache and the buffers a window needs: its rows' scores and streams, and what it rolls back to.
+diff --git a/zig/src/families/flashnext/cuda_mtp_draw.zig b/zig/src/families/flashnext/cuda_mtp_draw.zig
+index 7262024e8..b63e7e1f1 100644
+--- a/zig/src/families/flashnext/cuda_mtp_draw.zig
++++ b/zig/src/families/flashnext/cuda_mtp_draw.zig
+@@ -93,6 +93,64 @@ pub fn pickHead(h: *const mtp.Head, st: cuda.Stream, gpa: std.mem.Allocator, d:
+     return .{ .token = tok, .prob = 0 };
+ }
+ 
++pub const PickPair = struct { primary: Pick, runner: ?Pick = null };
++
++/// Greedy runner-up token (`!= primary_tok`) and its temperature-1 probability from fn_row_topk(k=2).
++pub fn runnerUpGreedy(h: *const mtp.Head, st: cuda.Stream, d: *mtp.Draft, lse: f32, primary_tok: u32) !?Pick {
++    const n = h.ids.len;
++    if (n < 2) return null;
++    const c = try candidates(h, st, d, d.dlogits.ptr, n, n, 1, 2);
++    for (c.vals, c.cols) |v, col| {
++        const vf = mtp.promote(v);
++        if (!std.math.isFinite(vf) or col < 0 or col >= @as(i32, @intCast(n))) return error.ProposalNonfinite;
++        const tok = h.ids[@intCast(col)];
++        if (tok != primary_tok) return .{ .token = tok, .prob = @exp(@as(f64, vf) - @as(f64, lse)) };
++    }
++    return null;
++}
++
++/// Sampled primary pick and optional Gumbel-max runner-up (drawn from the remaining top_k - 1 candidates at `position`).
++pub fn pickSampledPair(h: *const mtp.Head, st: cuda.Stream, gpa: std.mem.Allocator, d: *mtp.Draft, best: [4]f32, position: u64, s: Sampling, batched: bool, want_runner: bool) !PickPair {
++    _ = h.view().pickBest(best) catch |err| {
++        badRow(st, d, best, batched, d.dlogits.ptr, h.ids.len);
++        return err;
++    };
++    if (!usable(s)) return .{ .primary = try pick(h, st, gpa, d, best, position, s, batched) };
++    const n = h.ids.len;
++    const c = candidates(h, st, d, d.dlogits.ptr, n, n, 1, s.top_k) catch |err| {
++        if (err == error.ProposalNonfinite) badRow(st, d, best, batched, d.dlogits.ptr, n);
++        return err;
++    };
++    const tok = drawTopk(gpa, c.vals, c.cols, h.ids, position, s) catch |err| {
++        if (err == error.ProposalNonfinite) badRow(st, d, best, batched, d.dlogits.ptr, n);
++        return err;
++    };
++    var prob: f64 = 0;
++    for (c.vals, c.cols) |v, col| if (h.ids[@intCast(col)] == tok) {
++        prob = @exp(@as(f64, mtp.promote(v)) - @as(f64, best[1]));
++        break;
++    };
++    const primary: Pick = .{ .token = tok, .prob = prob };
++    if (!want_runner or c.vals.len < 2) return .{ .primary = primary };
++    var sub_vals: [topk_max]u16 = undefined;
++    var sub_cols: [topk_max]i32 = undefined;
++    var sub_n: usize = 0;
++    for (c.vals, c.cols) |v, col| {
++        if (h.ids[@intCast(col)] == tok) continue;
++        sub_vals[sub_n] = v;
++        sub_cols[sub_n] = col;
++        sub_n += 1;
++    }
++    if (sub_n == 0) return .{ .primary = primary };
++    const tok2 = drawTopk(gpa, sub_vals[0..sub_n], sub_cols[0..sub_n], h.ids, position, s) catch return .{ .primary = primary };
++    var prob2: f64 = 0;
++    for (sub_vals[0..sub_n], sub_cols[0..sub_n]) |v, col| if (h.ids[@intCast(col)] == tok2) {
++        prob2 = @exp(@as(f64, mtp.promote(v)) - @as(f64, best[1]));
++        break;
++    };
++    return .{ .primary = primary, .runner = .{ .token = tok2, .prob = prob2 } };
++}
++
+ /// A verify failure names its own row; the head's stream activations are not a verify input capture.
+ fn badVerify(d: *const mtp.Draft, row: usize, best: ?[4]f32, row_ok: ?bool, masked: bool) void {
+     const top: ?f32 = if (best) |b| b[0] else null;
+@@ -101,9 +159,9 @@ fn badVerify(d: *const mtp.Draft, row: usize, best: ?[4]f32, row_ok: ?bool, mask
+ }
+ 
+ // A preceding row or candidate download has already waited for both queued kernels.
+-fn checkBest(st: cuda.Stream, d: *mtp.Draft, rows: ?[]const u16) !void {
+-    try copyReady(st, std.mem.sliceAsBytes(d.best_host[0 .. 4 * d.rows]), d.best.ptr);
+-    for (0..d.rows) |r| _ = full.pickBest(d.best_host[r * 4 ..][0..4].*) catch |err| {
++fn checkBest(st: cuda.Stream, d: *mtp.Draft, n: usize, rows: ?[]const u16) !void {
++    try copyReady(st, std.mem.sliceAsBytes(d.best_host[0 .. 4 * n]), d.best.ptr);
++    for (0..n) |r| _ = full.pickBest(d.best_host[r * 4 ..][0..4].*) catch |err| {
+         badVerify(d, r, d.best_host[r * 4 ..][0..4].*, if (rows) |v| finite(v[r * vocab ..][0..vocab]) else null, false);
+         return err;
+     };
+@@ -111,12 +169,16 @@ fn checkBest(st: cuda.Stream, d: *mtp.Draft, rows: ?[]const u16) !void {
+ 
+ /// The window's rows drawn at their keyed positions (fed0 + 1 + r), each within its `masks` row if any.
+ pub fn draws(h: *const mtp.Head, st: cuda.Stream, gpa: std.mem.Allocator, d: *mtp.Draft, sm: ?Sampling, masks: []const u32, out: []u32) !void {
+-    const n = d.rows;
++    return drawsAt(h, st, gpa, d, d.rows, null, sm, masks, out);
++}
++
++/// `n` window rows in `d.logits` drawn at `positions[r]` (or `d.fed0 + 1 + r` when null), supporting chains and trees.
++pub fn drawsAt(h: *const mtp.Head, st: cuda.Stream, gpa: std.mem.Allocator, d: *mtp.Draft, n: usize, positions: ?[]const u64, sm: ?Sampling, masks: []const u32, out: []u32) !void {
+     var pending: [max_rows]u32 = undefined;
+     if (masks.len == 0) try h.best(st, d.logits.ptr, vocab, vocab, n, d.best.ptr);
+     if (!mtp.isSampled(sm) and masks.len == 0) {
+         try st.synchronize();
+-        try checkBest(st, d, null);
++        try checkBest(st, d, n, null);
+         for (pending[0..n], 0..) |*t, r| t.* = try full.pickBest(d.best_host[r * 4 ..][0..4].*);
+         @memcpy(out[0..n], pending[0..n]);
+         return;
+@@ -124,18 +186,21 @@ pub fn draws(h: *const mtp.Head, st: cuda.Stream, gpa: std.mem.Allocator, d: *mt
+     if (masks.len == 0) if (sm) |s| if (usable(s)) {
+         const k: usize = s.top_k;
+         const c = try candidates(h, st, d, d.logits.ptr, vocab, vocab, n, k);
+-        try checkBest(st, d, null);
+-        for (pending[0..n], 0..) |*t, r| t.* = drawTopk(gpa, c.vals[r * k ..][0..k], c.cols[r * k ..][0..k], null, d.fed0 + 1 + r, s) catch |err| {
+-            if (err == error.ProposalNonfinite) badVerify(d, r, d.best_host[r * 4 ..][0..4].*, null, false);
+-            return err;
+-        };
++        try checkBest(st, d, n, null);
++        for (pending[0..n], 0..) |*t, r| {
++            const pos = if (positions) |ps| ps[r] else d.fed0 + 1 + r;
++            t.* = drawTopk(gpa, c.vals[r * k ..][0..k], c.cols[r * k ..][0..k], null, pos, s) catch |err| {
++                if (err == error.ProposalNonfinite) badVerify(d, r, d.best_host[r * 4 ..][0..4].*, null, false);
++                return err;
++            };
++        }
+         @memcpy(out[0..n], pending[0..n]);
+         return;
+     };
+     const rows = d.host[0 .. n * vocab];
+     try download(st, std.mem.sliceAsBytes(rows), d.logits.ptr);
+     if (masks.len == 0) {
+-        try checkBest(st, d, rows);
++        try checkBest(st, d, n, rows);
+     } else {
+         const words = masks.len / n;
+         for (0..n) |r| {
+@@ -151,7 +216,8 @@ pub fn draws(h: *const mtp.Head, st: cuda.Stream, gpa: std.mem.Allocator, d: *mt
+         }
+     }
+     for (pending[0..n], 0..) |*t, r| {
+-        t.* = try mtp.drawRow(gpa, rows[r * vocab ..][0..vocab], null, d.fed0 + 1 + r, sm);
++        const pos = if (positions) |ps| ps[r] else d.fed0 + 1 + r;
++        t.* = try mtp.drawRow(gpa, rows[r * vocab ..][0..vocab], null, pos, sm);
+     }
+     @memcpy(out[0..n], pending[0..n]);
+ }
+diff --git a/zig/src/families/flashnext/cuda_mtp_ops.zig b/zig/src/families/flashnext/cuda_mtp_ops.zig
+index 373d20414..f57f80d6c 100644
+--- a/zig/src/families/flashnext/cuda_mtp_ops.zig
++++ b/zig/src/families/flashnext/cuda_mtp_ops.zig
+@@ -61,13 +61,13 @@ fn headLane(d: *Draft, rows: usize, score_rows: u64) batch.Lane {
+     return .{ .seq = .{ .media = null, .conv = &.{}, .state = &.{}, .kc = (&d.kc)[0..1], .vc = (&d.vc)[0..1], .ikc = (&d.ikc)[0..1], .pooled = (&d.pooled)[0..1], .pg = d.pg, .tail = d.kc, .history = &d.unused_history, .cap = d.cap, .scores = score_rows, .kv = d.kv }, .pos = d.len, .rows = rows };
+ }
+ 
+-fn copyAsync(stream: cuda.Stream, dst: u64, src: u64, n: usize) !void {
++pub fn copyAsync(stream: cuda.Stream, dst: u64, src: u64, n: usize) !void {
+     if (n == 0) return;
+     const d = stream.d;
+     try d.check(d.api.cuMemcpyDtoDAsync_v2(dst, src, n, stream.handle), "cuMemcpyDtoDAsync");
+ }
+ 
+-fn download(stream: cuda.Stream, dst: []u8, src: u64) !void {
++pub fn download(stream: cuda.Stream, dst: []u8, src: u64) !void {
+     const d = stream.d;
+     try stream.synchronize();
+     try cuda.memory.download(d, src, std.mem.sliceAsBytes(dst)[0..dst.len]);
+@@ -96,7 +96,7 @@ pub fn Ops(comptime Tri: type) type {
+             return o.e.forward(Tri, o.tri, seq, ids, hooks);
+         }
+ 
+-        fn stream(o: Self) cuda.Stream {
++        pub fn stream(o: Self) cuda.Stream {
+             return o.e.stream.*;
+         }
+ 
+@@ -180,7 +180,7 @@ pub fn Ops(comptime Tri: type) type {
+ 
+         /// Python decode.draft: absorb the kept rows, then chain up to `count` drafts under mtp.Stop, the first kept.
+         pub fn draft(o: Self, d: *Draft, next: []const u32, rows: u64, position: u64, count: usize, sm: ?Sampling, confidence: f64, out: *Chain) !void {
+-            out.n = 0;
++            out.clear();
+             try o.absorb(d, next, rows, count > 0);
+             var stop: mtp.Stop = .{ .c = confidence };
+             var j: usize = 0;
+@@ -330,7 +330,7 @@ pub fn Ops(comptime Tri: type) type {
+         }
+ 
+         /// Whether an n-row window keeps a rollback; with a log its control word goes to the device (full: flushed).
+-        fn lateBefore(o: Self, seq: *prompt.Seq, d: *Draft, n: usize) !bool {
++        pub fn lateBefore(o: Self, seq: *prompt.Seq, d: *Draft, n: usize) !bool {
+             if (d.log == null) return n > 1;
+             if (d.pending + n > batch.late_rows) try o.flushLate(seq, d);
+             if (n == 1 and d.pending == 0) return false;
+@@ -428,7 +428,7 @@ pub fn draftMany(o: anytype, ds: []const *Draft, nexts: []const []const u32, row
+     const h = o.h;
+     const n_l = ds.len;
+     for (ds, outs) |d, out| {
+-        out.n = 0;
++        out.clear();
+         if (d.drafted > 0) {
+             d.len -= d.drafted;
+             d.drafted = 0;
+diff --git a/zig/src/families/flashnext/cuda_mtp_roll.zig b/zig/src/families/flashnext/cuda_mtp_roll.zig
+index ffcdc0020..51b9fb1c2 100644
+--- a/zig/src/families/flashnext/cuda_mtp_roll.zig
++++ b/zig/src/families/flashnext/cuda_mtp_roll.zig
+@@ -33,49 +33,57 @@ pub fn lateRoll(o: anytype, seq: *prompt.Seq, d: *Draft, keep: usize) !void {
+ }
+ 
+ /// The kept rows replayed on the window's start state (device work alone: a graph holds it).
+-const Replay = struct {
+-    e: *prompt.Engine,
+-    st: cuda.Stream,
+-    s: *parts.Scratch,
+-    seq: *prompt.Seq,
+-    d: *Draft,
+-    keep: usize,
++fn Replay(comptime D: type) type {
++    return struct {
++        e: *prompt.Engine,
++        st: cuda.Stream,
++        s: *parts.Scratch,
++        seq: *prompt.Seq,
++        d: *D,
++        keep: usize,
+ 
+-    pub fn run(r: @This()) !void {
+-        const k = &r.e.batch_k;
+-        const rs = r.s;
+-        try copyAsync(r.st, r.seq.tail.ptr, r.d.saved.ptr + r.d.layout.tail_at, wt.ple_tail_n * wt.wide * 2);
+-        try shift(k, r.st, r.seq.tail.ptr, r.d.saved.ptr + r.d.layout.nrow_at, wt.wide, r.keep, wt.ple_tail_n, wt.wide);
+-        var li: usize = 0;
+-        for (r.e.layers[0..r.e.n_layers], 0..) |*lw, layer| {
+-            if (!lw.linear) continue;
+-            defer li += 1;
+-            // the sequence's state is still the window's start (the pass wrote its end state to the spare)
+-            const lk = r.d.keep.layers[layer];
+-            const h = lw.heads;
+-            const g = try k.gdnSet(h);
+-            try copyAsync(r.st, r.seq.conv[li].ptr, lk.hist, r.d.layout.conv);
+-            var f: cuda.Args = .{};
+-            for ([_]u64{ lk.proj, r.seq.conv[li].ptr, lw.cw.ptr, lw.a_log.ptr, lw.dt.ptr, rs.gq, rs.gk, rs.gv, rs.ggb }) |v| f.add(v);
+-            try cuda.launch.launch(g.front, .{ .grid = .{ .x = @intCast(r.keep), .y = h.nk + h.nv }, .block = .{ .x = 256 } }, r.st, &f);
+-            var a: cuda.Args = .{};
+-            for ([_]u64{ rs.gq, rs.gk, rs.gv, rs.ggb, r.seq.state[li].ptr }) |v| a.add(v);
+-            a.add(cint(r.keep));
+-            a.add(rs.ys);
+-            try cuda.launch.launch(g.chain, .{ .grid = .{ .x = h.nv, .y = gdn.dv / 16 }, .block = .{ .x = 128 } }, r.st, &a);
+-            try shift(k, r.st, r.seq.conv[li].ptr, lk.proj, h.projWidth(), r.keep, gdn.taps - 1, h.convDim());
++        pub fn run(r: @This()) !void {
++            const k = &r.e.batch_k;
++            const rs = r.s;
++            try copyAsync(r.st, r.seq.tail.ptr, r.d.saved.ptr + r.d.layout.tail_at, wt.ple_tail_n * wt.wide * 2);
++            try shift(k, r.st, r.seq.tail.ptr, r.d.saved.ptr + r.d.layout.nrow_at, wt.wide, r.keep, wt.ple_tail_n, wt.wide);
++            var li: usize = 0;
++            for (r.e.layers[0..r.e.n_layers], 0..) |*lw, layer| {
++                if (!lw.linear) continue;
++                defer li += 1;
++                // the sequence's state is still the window's start (the pass wrote its end state to the spare)
++                const lk = r.d.keep.layers[layer];
++                const h = lw.heads;
++                const g = try k.gdnSet(h);
++                try copyAsync(r.st, r.seq.conv[li].ptr, lk.hist, r.d.layout.conv);
++                var f: cuda.Args = .{};
++                for ([_]u64{ lk.proj, r.seq.conv[li].ptr, lw.cw.ptr, lw.a_log.ptr, lw.dt.ptr, rs.gq, rs.gk, rs.gv, rs.ggb }) |v| f.add(v);
++                try cuda.launch.launch(g.front, .{ .grid = .{ .x = @intCast(r.keep), .y = h.nk + h.nv }, .block = .{ .x = 256 } }, r.st, &f);
++                var a: cuda.Args = .{};
++                for ([_]u64{ rs.gq, rs.gk, rs.gv, rs.ggb, r.seq.state[li].ptr }) |v| a.add(v);
++                a.add(cint(r.keep));
++                a.add(rs.ys);
++                try cuda.launch.launch(g.chain, .{ .grid = .{ .x = h.nv, .y = gdn.dv / 16 }, .block = .{ .x = 128 } }, r.st, &a);
++                try shift(k, r.st, r.seq.conv[li].ptr, lk.proj, h.projWidth(), r.keep, gdn.taps - 1, h.convDim());
++            }
+         }
+-    }
+-};
++    };
++}
+ 
+-/// The replay of `keep` kept rows; on one GPU its ~146 launches as one graph, keyed by every buffer they touch.
+-pub fn replay(e: *prompt.Engine, s: *parts.Scratch, seq: *prompt.Seq, d: *Draft, keep: usize) !void {
+-    const r: Replay = .{ .e = e, .st = e.stream.*, .s = s, .seq = seq, .d = d, .keep = keep };
++/// Replay `keep` kept rows from `d` (`*Draft` or `*Shadow`), captured as a graph keyed by every buffer touched.
++pub fn replayFrom(e: *prompt.Engine, s: *parts.Scratch, seq: *prompt.Seq, d: anytype, keep: usize) !void {
++    const D = @typeInfo(@TypeOf(d)).pointer.child;
++    const r: Replay(D) = .{ .e = e, .st = e.stream.*, .s = s, .seq = seq, .d = d, .keep = keep };
+     if (!window_graph.enabled() or e.collective != null) return r.run();
+     const key: window_graph.RollbackKey = .init(seq, d, keep, s);
+     try e.graphs.rollback.run(e.gpa, e.stream.*, key, r);
+ }
+ 
++/// The replay of `keep` kept rows; on one GPU its ~146 launches as one graph, keyed by every buffer they touch.
++pub fn replay(e: *prompt.Engine, s: *parts.Scratch, seq: *prompt.Seq, d: *Draft, keep: usize) !void {
++    return replayFrom(e, s, seq, d, keep);
++}
++
+ fn copyAsync(stream: cuda.Stream, dst: u64, src: u64, n: usize) !void {
+     if (n == 0) return;
+     try stream.d.check(stream.d.api.cuMemcpyDtoDAsync_v2(dst, src, n, stream.handle), "cuMemcpyDtoDAsync");
+diff --git a/zig/src/families/flashnext/cuda_mtp_tree.zig b/zig/src/families/flashnext/cuda_mtp_tree.zig
+new file mode 100644
+index 000000000..f91f989a3
+--- /dev/null
++++ b/zig/src/families/flashnext/cuda_mtp_tree.zig
+@@ -0,0 +1,791 @@
++//! 2-branch speculative MTP drafting, shadow-lane verification, and branch-aware rollback on CUDA.
++const std = @import("std");
++const cuda = @import("cuda");
++const lanes = @import("lanes");
++const wt = @import("cuda_prompt_wt.zig");
++const batch = @import("cuda_batch.zig");
++const parts = @import("cuda_batch_state.zig");
++const prompt = @import("cuda_prompt.zig");
++const mtp = @import("cuda_mtp.zig");
++const mtp_ops = @import("cuda_mtp_ops.zig");
++const draw = @import("cuda_mtp_draw.zig");
++const roll = @import("cuda_mtp_roll.zig");
++const pages = @import("cuda_pages.zig");
++const kv_format = @import("cuda_kv.zig");
++const Heads = @import("cuda_heads.zig").Heads;
++const window_graph = @import("cuda_window_graph.zig");
++const gdn_lanes = @import("cuda_batch_gdn_lanes.zig");
++pub const plan = @import("cuda_mtp_tree_plan.zig");
++
++const be = lanes.backend;
++const Draft = mtp.Draft;
++const Chain = mtp.Chain;
++const Pick = mtp.Pick;
++const Sampling = mtp.Sampling;
++
++const wide = wt.wide;
++const vocab = wt.vocab;
++const linear_n = wt.linear_n;
++const attn_n = wt.attn_n;
++const ple_tail_n = wt.ple_tail_n;
++const index_row = wt.index_dim * 2;
++const max_chain = mtp.max_chain;
++const max_rows = mtp.max_rows;
++const max_lanes = mtp_ops.max_lanes;
++const round_streams = 32;
++const max_pooled_rows = max_rows / wt.index_ratio + 1;
++
++pub const SpanLayout = struct {
++    kr: usize,
++    vr: usize,
++    kc_off: usize,
++    vc_off: usize,
++    ikc_off: usize,
++    pool_off: usize,
++    layer_bytes: usize,
++
++    pub fn of(h: Heads, kv: kv_format.Kv) SpanLayout {
++        const kr = if (kv == .fp8) kv.keyRow() else h.kvRow();
++        const vr = if (kv == .fp8) kv.valueRow() else h.kvRow();
++        const kc_off: usize = 0;
++        const vc_off = kc_off + max_rows * kr;
++        const ikc_off = vc_off + max_rows * vr;
++        const pool_off = ikc_off + max_rows * index_row;
++        return .{
++            .kr = kr,
++            .vr = vr,
++            .kc_off = kc_off,
++            .vc_off = vc_off,
++            .ikc_off = ikc_off,
++            .pool_off = pool_off,
++            .layer_bytes = pool_off + max_pooled_rows * index_row,
++        };
++    }
++};
++
++fn copyAttnPart(
++    stream: cuda.Stream,
++    paged: ?*const pages.Paged,
++    ai: usize,
++    part: pages.Part,
++    contig_ptr: u64,
++    row_bytes: usize,
++    start_row: usize,
++    count: usize,
++    flat_ptr: u64,
++    to_flat: bool,
++) !void {
++    if (count == 0) return;
++    if (paged) |pg| {
++        const per = pages.rows(part, pg.tokens);
++        var r: usize = 0;
++        while (r < count) {
++            const pos_r = start_row + r;
++            const run = @min(per - pos_r % per, count - r);
++            const at_row = pg.rowAt(ai, part, pos_r);
++            const flat_at = flat_ptr + r * row_bytes;
++            const dst, const src = if (to_flat) .{ flat_at, at_row } else .{ at_row, flat_at };
++            try mtp_ops.copyAsync(stream, dst, src, run * row_bytes);
++            r += run;
++        }
++        return;
++    }
++    const at_row = contig_ptr + start_row * row_bytes;
++    const dst, const src = if (to_flat) .{ flat_ptr, at_row } else .{ at_row, flat_ptr };
++    try mtp_ops.copyAsync(stream, dst, src, count * row_bytes);
++}
++
++/// Saves `[pos .. pos + rows)` of attention layer `ai`'s keys, values, indexer keys and completed pooled blocks.
++pub fn saveAttnLayer(
++    stream: cuda.Stream,
++    heads: Heads,
++    seq: parts.SeqState,
++    paged: ?*const pages.Paged,
++    ai: usize,
++    pos: usize,
++    rows: usize,
++    save_base: u64,
++) !void {
++    const lay = SpanLayout.of(heads, seq.kv);
++    const base = save_base + ai * lay.layer_bytes;
++    try copyAttnPart(stream, paged, ai, .key, seq.kc[ai].ptr, lay.kr, pos, rows, base + lay.kc_off, true);
++    try copyAttnPart(stream, paged, ai, .value, seq.vc[ai].ptr, lay.vr, pos, rows, base + lay.vc_off, true);
++    try copyAttnPart(stream, paged, ai, .index, seq.ikc[ai].ptr, index_row, pos, rows, base + lay.ikc_off, true);
++    const b0 = pos / wt.index_ratio;
++    const b1 = (pos + rows) / wt.index_ratio;
++    if (b1 > b0) try copyAttnPart(stream, paged, ai, .pooled, seq.pooled[ai].ptr, index_row, b0, b1 - b0, base + lay.pool_off, true);
++}
++
++/// Restores `[pos .. pos + keep)` of every attention layer's keys, values, indexer keys and completed pooled blocks.
++pub fn restoreAttnAll(stream: cuda.Stream, seq: *prompt.Seq, save_base: u64, pos: usize, keep: usize) !void {
++    const lay = SpanLayout.of(seq.heads, seq.kv);
++    const paged: ?*const pages.Paged = if (seq.paged) |*pg| pg else null;
++    const b0 = pos / wt.index_ratio;
++    const b1 = (pos + keep) / wt.index_ratio;
++    for (0..attn_n) |ai| {
++        const base = save_base + ai * lay.layer_bytes;
++        try copyAttnPart(stream, paged, ai, .key, seq.kc[ai].ptr, lay.kr, pos, keep, base + lay.kc_off, false);
++        try copyAttnPart(stream, paged, ai, .value, seq.vc[ai].ptr, lay.vr, pos, keep, base + lay.vc_off, false);
++        try copyAttnPart(stream, paged, ai, .index, seq.ikc[ai].ptr, index_row, pos, keep, base + lay.ikc_off, false);
++        if (b1 > b0) try copyAttnPart(stream, paged, ai, .pooled, seq.pooled[ai].ptr, index_row, b0, b1 - b0, base + lay.pool_off, false);
++    }
++}
++
++/// One shadow verification slot: holds Branch B's transient conv/PLE/KV/GDN-projection buffers without duplicating KV or GDN states.
++pub const Shadow = struct {
++    gen: u64,
++    heads: Heads,
++    kv: kv_format.Kv,
++    layout: Draft.Layout,
++    conv: []cuda.DeviceBuffer,
++    tail: cuda.DeviceBuffer,
++    state_sink: cuda.DeviceBuffer,
++    saved: cuda.DeviceBuffer,
++    streams: cuda.DeviceBuffer,
++    logits: cuda.DeviceBuffer,
++    kv_save: cuda.DeviceBuffer,
++    fork_out: cuda.DeviceBuffer,
++    keep: batch.Keep = .{},
++    seq: prompt.Seq = undefined,
++    logits_host: []u8,
++
++    pub fn init(gpa: std.mem.Allocator, driver: *cuda.Driver, stream: cuda.Stream, heads: Heads, kv: kv_format.Kv) !Shadow {
++        const layout = Draft.Layout.of(heads);
++        const span = SpanLayout.of(heads, kv);
++        var sh: Shadow = .{
++            .gen = window_graph.nextGen(),
++            .heads = heads,
++            .kv = kv,
++            .layout = layout,
++            .conv = undefined,
++            .tail = undefined,
++            .state_sink = undefined,
++            .saved = undefined,
++            .streams = undefined,
++            .logits = undefined,
++            .kv_save = undefined,
++            .fork_out = undefined,
++            .logits_host = undefined,
++        };
++        sh.conv = try prompt.zeros(gpa, driver, stream, linear_n, layout.conv);
++        errdefer {
++            for (sh.conv) |*b| b.free();
++            gpa.free(sh.conv);
++        }
++        sh.tail = try cuda.DeviceBuffer.alloc(driver, ple_tail_n * wide * 2);
++        errdefer sh.tail.free();
++        sh.state_sink = try cuda.DeviceBuffer.alloc(driver, layout.state);
++        errdefer sh.state_sink.free();
++        sh.saved = try cuda.DeviceBuffer.alloc(driver, layout.saved);
++        errdefer sh.saved.free();
++        sh.streams = try cuda.DeviceBuffer.alloc(driver, max_rows * wide * 2);
++        errdefer sh.streams.free();
++        sh.logits = try cuda.DeviceBuffer.alloc(driver, max_rows * vocab * 2);
++        errdefer sh.logits.free();
++        sh.kv_save = try cuda.DeviceBuffer.alloc(driver, attn_n * span.layer_bytes);
++        errdefer sh.kv_save.free();
++        sh.fork_out = try cuda.DeviceBuffer.alloc(driver, wide * 2);
++        errdefer sh.fork_out.free();
++        sh.logits_host = try gpa.alloc(u8, vocab * 2);
++        errdefer gpa.free(sh.logits_host);
++
++        var li: usize = 0;
++        for (&sh.keep.layers, 0..) |*lk, layer| {
++            if (!wt.linearLayer(layer)) continue;
++            lk.hist = sh.saved.ptr + sh.layout.hist_at + li * sh.layout.conv;
++            lk.proj = sh.saved.ptr + sh.layout.proj_at + li * max_rows * sh.layout.proj;
++            lk.state_out = sh.state_sink.ptr;
++            li += 1;
++        }
++        return sh;
++    }
++
++    pub fn deinit(sh: *Shadow, gpa: std.mem.Allocator) void {
++        gpa.free(sh.logits_host);
++        sh.fork_out.free();
++        sh.kv_save.free();
++        sh.logits.free();
++        sh.streams.free();
++        sh.saved.free();
++        sh.state_sink.free();
++        sh.tail.free();
++        for (sh.conv) |*b| b.free();
++        gpa.free(sh.conv);
++    }
++
++    /// Initializes `sh.seq` to mirror `seq` at its pre-window position, with independent `conv`, `tail`, and `history`.
++    pub fn bindSeq(sh: *Shadow, seq: *const prompt.Seq, stream: cuda.Stream) !void {
++        for (sh.conv, seq.conv) |dst, src| try mtp_ops.copyAsync(stream, dst.ptr, src.ptr, sh.layout.conv);
++        try mtp_ops.copyAsync(stream, sh.tail.ptr, seq.tail.ptr, ple_tail_n * wide * 2);
++        try mtp_ops.copyAsync(stream, sh.saved.ptr + sh.layout.tail_at, seq.tail.ptr, ple_tail_n * wide * 2);
++        sh.seq = .{
++            .stream = seq.stream,
++            .media = null,
++            .gen = sh.gen,
++            .heads = seq.heads,
++            .conv = sh.conv,
++            .state = seq.state,
++            .kc = seq.kc,
++            .vc = seq.vc,
++            .ikc = seq.ikc,
++            .pooled = seq.pooled,
++            .paged = seq.paged,
++            .tail = sh.tail,
++            .history = seq.history,
++            .fed = seq.fed,
++            .logits = sh.logits_host,
++            .cap = seq.cap,
++            .untaught = seq.untaught,
++            .in_think = seq.in_think,
++            .kv = seq.kv,
++        };
++    }
++};
++
++pub const Pool = struct {
++    cfg: plan.Config = .{},
++    slots: std.ArrayList(Shadow) = .empty,
++
++    pub fn init(gpa: std.mem.Allocator, driver: *cuda.Driver, stream: cuda.Stream, heads: Heads, kv: kv_format.Kv, cfg: plan.Config) !Pool {
++        var pool: Pool = .{ .cfg = cfg };
++        if (!cfg.enabled) return pool;
++        errdefer pool.deinit(gpa);
++        try pool.slots.ensureTotalCapacity(gpa, cfg.max_width);
++        for (0..cfg.max_width) |_| {
++            pool.slots.appendAssumeCapacity(try Shadow.init(gpa, driver, stream, heads, kv));
++        }
++        return pool;
++    }
++
++    pub fn ensureSlot(pool: *Pool, gpa: std.mem.Allocator, driver: *cuda.Driver, stream: cuda.Stream, heads: Heads, kv: kv_format.Kv, idx: usize) !*Shadow {
++        while (pool.slots.items.len <= idx) {
++            var sh = try Shadow.init(gpa, driver, stream, heads, kv);
++            errdefer sh.deinit(gpa);
++            try pool.slots.append(gpa, sh);
++        }
++        return &pool.slots.items[idx];
++    }
++
++    pub fn deinit(pool: *Pool, gpa: std.mem.Allocator) void {
++        for (pool.slots.items) |*sh| sh.deinit(gpa);
++        pool.slots.deinit(gpa);
++        pool.* = .{};
++    }
++
++    pub fn activeFor(pool: *const Pool, lanes_map: anytype, req_width: usize) bool {
++        if (!pool.cfg.enabled or req_width == 0 or req_width > pool.cfg.max_width) return false;
++        var open: usize = 0;
++        var it = lanes_map.keyIterator();
++        while (it.next()) |st| {
++            if (st.*.finished or st.*.paused) continue;
++            open += 1;
++            if (open > pool.cfg.max_width) return false;
++        }
++        return true;
++    }
++};
++
++pub const OpenTree = struct {
++    slot: usize,
++    fork: usize,
++    len_a: usize,
++    len_b: usize,
++    rows_b: usize,
++    ids_b: [max_rows]u32,
++};
++
++pub const CommittedTree = struct {
++    fork: usize,
++    len_a: usize,
++    len_b: usize,
++    kept: usize,
++};
++
++pub const WindowState = union(enum) {
++    linear,
++    open_tree: OpenTree,
++    committed_tree: CommittedTree,
++};
++
++/// Materializes a 2-branch `Chain` as a `lanes.stream.Held` tree (`tokens` + `parents`).
++pub fn heldOf(c: *const Chain, gpa: std.mem.Allocator) !lanes.stream.Held {
++    const total = c.count();
++    const tokens = try gpa.alloc(u32, total);
++    errdefer gpa.free(tokens);
++    @memcpy(tokens[0..c.n], c.tokens[0..c.n]);
++    @memcpy(tokens[c.n..total], c.branch_tokens[0..c.branch_n]);
++    const parents = try gpa.alloc(i32, total);
++    plan.writeDraftParents(c.n, c.fork, c.branch_n, parents);
++    return .{ .count = @intCast(total), .tokens = tokens, .parents = parents };
++}
++
++/// Fills `out` with cumulative landing probabilities for `c` (chain or 2-branch tree).
++pub fn nodeChances(c: *const Chain, out: []f64) void {
++    plan.writeNodeChances(c.probs[0..c.n], c.fork, c.branch_probs[0..c.branch_n], out);
++}
++
++const Fork = struct { at: usize, first: Pick };
++
++/// Single-stream 2-branch MTP drafting: chains Branch A, forks on the first uncertain split, then rewinds `d` to chain Branch B.
++pub fn draftOne(
++    o: anytype,
++    pool: *Pool,
++    d: *Draft,
++    next: []const u32,
++    rows: u64,
++    position: u64,
++    count: usize,
++    sm: ?Sampling,
++    confidence: f64,
++    width: usize,
++    busy: bool,
++    out: *Chain,
++) !void {
++    out.clear();
++    try o.absorb(d, next, rows, count > 0);
++    const limit = @min(count, max_chain);
++    if (limit == 0) return;
++    const base_len = d.len;
++    const st = o.stream();
++    const h = o.h;
++    const n_ids = h.ids.len;
++    const sampled = mtp.isSampled(sm);
++    const sh = try pool.ensureSlot(o.e.gpa, o.e.driver, st, o.e.heads, o.e.kv, 0);
++
++    var stop: mtp.Stop = .{ .c = confidence };
++    var fork: ?Fork = null;
++    var reach: f64 = 1.0;
++    var j: usize = 0;
++    while (j < limit) : (j += 1) {
++        try h.best(st, d.dlogits.ptr, n_ids, n_ids, 1, d.best.ptr);
++        try mtp_ops.download(st, std.mem.sliceAsBytes(d.best_host[0..4]), d.best.ptr);
++        var got: Pick = undefined;
++        var runner: ?Pick = null;
++        if (!sampled) {
++            got = try draw.pick(h, st, o.e.gpa, d, d.best_host[0..4].*, position + j, sm, false);
++            if (fork == null and plan.mayForkGreedy(pool.cfg, got.prob, reach)) {
++                runner = try draw.runnerUpGreedy(h, st, d, d.best_host[1], got.token);
++            }
++        } else {
++            const pair = try draw.pickSampledPair(h, st, o.e.gpa, d, d.best_host[0..4].*, position + j, sm.?, false, fork == null);
++            got = pair.primary;
++            runner = pair.runner;
++        }
++        const t = stop.take(j, got.prob);
++        if (!t.propose) break;
++        if (fork == null) if (runner) |cand| {
++            const ok = if (sampled) plan.shouldForkSampled(pool.cfg, got.prob, cand.prob, reach) else plan.shouldForkGreedy(pool.cfg, got.prob, cand.prob, reach);
++            if (ok) {
++                fork = .{ .at = j, .first = cand };
++                try mtp_ops.copyAsync(st, sh.fork_out.ptr, d.out.ptr, wide * 2);
++            }
++        };
++        out.tokens[out.n] = got.token;
++        out.probs[out.n] = got.prob;
++        out.n += 1;
++        reach *= got.prob;
++        if (!t.more) break;
++        if (j + 1 < limit) {
++            try o.forwardHead(d, &.{got.token}, d.out.ptr, true);
++            d.drafted += 1;
++        }
++    }
++
++    const fk = fork orelse return;
++    const cap_b = plan.branchBudget(pool.cfg, out.n, fk.at, limit, width, mtp.round_rows, max_rows);
++    if (cap_b == 0) return;
++    out.fork = fk.at;
++    out.branch_tokens[0] = fk.first.token;
++    out.branch_probs[0] = fk.first.prob;
++    out.branch_n = 1;
++    if (cap_b < 2) return;
++
++    d.len = base_len + fk.at;
++    d.drafted = fk.at;
++    try o.forwardHead(d, &.{fk.first.token}, sh.fork_out.ptr, true);
++    d.drafted += 1;
++    var b_stop: mtp.Stop = .{ .c = plan.branchStop(busy, sampled) };
++    var k: usize = 1;
++    while (k < cap_b) : (k += 1) {
++        const got_b = try o.pick(d, position + fk.at + k, sm);
++        const tb = b_stop.take(k, got_b.prob);
++        if (!tb.propose) break;
++        out.branch_tokens[out.branch_n] = got_b.token;
++        out.branch_probs[out.branch_n] = got_b.prob;
++        out.branch_n += 1;
++        if (!tb.more) break;
++        if (k + 1 < cap_b) {
++            try o.forwardHead(d, &.{got_b.token}, d.out.ptr, true);
++            d.drafted += 1;
++        }
++    }
++}
++
++/// Batched multi-stream 2-branch MTP drafting: batches primary chains across `ds`, then batches all forked secondary branches.
++pub fn draftMany(
++    o: anytype,
++    pool: *Pool,
++    ds: []const *Draft,
++    nexts: []const []const u32,
++    rows: []const u64,
++    counts: []const usize,
++    positions: []const u64,
++    sms: []const ?Sampling,
++    confidences: []const f64,
++    width: usize,
++    busy: bool,
++    outs: []const *Chain,
++) !void {
++    const h = o.h;
++    const st = o.stream();
++    const n_l = ds.len;
++    _ = try pool.ensureSlot(o.e.gpa, o.e.driver, st, o.e.heads, o.e.kv, n_l - 1);
++
++    for (ds, outs) |d, out| {
++        out.clear();
++        if (d.drafted > 0) {
++            d.len -= d.drafted;
++            d.drafted = 0;
++        }
++    }
++    try o.forwardHeadMany(ds, nexts, rows, true);
++
++    var base_len: [max_lanes]usize = undefined;
++    var act: [max_lanes]usize = undefined;
++    var n_act: usize = 0;
++    for (ds, counts, 0..) |d, c, i| {
++        base_len[i] = d.len;
++        if (c > 0) {
++            act[n_act] = i;
++            n_act += 1;
++        }
++    }
++    var stops: [max_lanes]mtp.Stop = undefined;
++    for (stops[0..n_l], confidences) |*sp, c| sp.* = .{ .c = c };
++    var forks: [max_lanes]?Fork = @splat(null);
++    var reach: [max_lanes]f64 = @splat(1.0);
++    var best_host: [max_lanes * 4]f32 = undefined;
++    var step_ds: [max_lanes]*Draft = undefined;
++    var step_next: [max_lanes][1]u32 = undefined;
++    var step_nexts: [max_lanes][]const u32 = undefined;
++    var step_rows: [max_lanes]u64 = undefined;
++
++    var j: usize = 0;
++    while (n_act > 0 and j < max_chain) : (j += 1) {
++        for (act[0..n_act], 0..) |i, r| try h.best(st, ds[i].dlogits.ptr, h.ids.len, h.ids.len, 1, ds[0].best.ptr + r * 16);
++        try mtp_ops.download(st, std.mem.sliceAsBytes(best_host[0 .. n_act * 4]), ds[0].best.ptr);
++        var next_act: usize = 0;
++        var n_step: usize = 0;
++        for (act[0..n_act], 0..) |i, r| {
++            const sampled = mtp.isSampled(sms[i]);
++            const bh = best_host[r * 4 ..][0..4].*;
++            var got: Pick = undefined;
++            var runner: ?Pick = null;
++            if (!sampled) {
++                got = try draw.pick(h, st, o.e.gpa, ds[i], bh, positions[i] + j, sms[i], true);
++                if (forks[i] == null and plan.mayForkGreedy(pool.cfg, got.prob, reach[i])) {
++                    runner = try draw.runnerUpGreedy(h, st, ds[i], bh[1], got.token);
++                }
++            } else {
++                const pair = try draw.pickSampledPair(h, st, o.e.gpa, ds[i], bh, positions[i] + j, sms[i].?, true, forks[i] == null);
++                got = pair.primary;
++                runner = pair.runner;
++            }
++            const out = outs[i];
++            const t = stops[i].take(j, got.prob);
++            if (!t.propose) continue;
++            if (forks[i] == null) if (runner) |cand| {
++                const ok = if (sampled) plan.shouldForkSampled(pool.cfg, got.prob, cand.prob, reach[i]) else plan.shouldForkGreedy(pool.cfg, got.prob, cand.prob, reach[i]);
++                if (ok) {
++                    forks[i] = .{ .at = j, .first = cand };
++                    try mtp_ops.copyAsync(st, pool.slots.items[i].fork_out.ptr, ds[i].out.ptr, wide * 2);
++                }
++            };
++            out.tokens[out.n] = got.token;
++            out.probs[out.n] = got.prob;
++            out.n += 1;
++            reach[i] *= got.prob;
++            if (!t.more) continue;
++            if (j + 1 < @min(counts[i], max_chain)) {
++                step_ds[n_step] = ds[i];
++                step_next[n_step] = .{got.token};
++                step_nexts[n_step] = &step_next[n_step];
++                step_rows[n_step] = ds[i].out.ptr;
++                n_step += 1;
++                act[next_act] = i;
++                next_act += 1;
++            }
++        }
++        if (n_step > 0) {
++            try o.forwardHeadMany(step_ds[0..n_step], step_nexts[0..n_step], step_rows[0..n_step], true);
++            for (step_ds[0..n_step]) |d| d.drafted += 1;
++        }
++        n_act = next_act;
++    }
++
++    var cap_bs: [max_lanes]usize = @splat(0);
++    var b_stops: [max_lanes]mtp.Stop = undefined;
++    var b_act: [max_lanes]usize = undefined;
++    var n_b_act: usize = 0;
++    for (0..n_l) |i| {
++        const fk = forks[i] orelse continue;
++        const cap_b = plan.branchBudget(pool.cfg, outs[i].n, fk.at, @min(counts[i], max_chain), width, mtp.round_rows, max_rows);
++        if (cap_b == 0) continue;
++        cap_bs[i] = cap_b;
++        outs[i].fork = fk.at;
++        outs[i].branch_tokens[0] = fk.first.token;
++        outs[i].branch_probs[0] = fk.first.prob;
++        outs[i].branch_n = 1;
++        if (cap_b < 2) continue;
++        ds[i].len = base_len[i] + fk.at;
++        ds[i].drafted = fk.at;
++        b_stops[i] = .{ .c = plan.branchStop(busy, mtp.isSampled(sms[i])) };
++        step_ds[n_b_act] = ds[i];
++        step_next[n_b_act] = .{fk.first.token};
++        step_nexts[n_b_act] = &step_next[n_b_act];
++        step_rows[n_b_act] = pool.slots.items[i].fork_out.ptr;
++        b_act[n_b_act] = i;
++        n_b_act += 1;
++    }
++    if (n_b_act == 0) return;
++    try o.forwardHeadMany(step_ds[0..n_b_act], step_nexts[0..n_b_act], step_rows[0..n_b_act], true);
++    for (step_ds[0..n_b_act]) |d| d.drafted += 1;
++
++    var k: usize = 1;
++    while (n_b_act > 0 and k < max_chain) : (k += 1) {
++        for (b_act[0..n_b_act], 0..) |i, r| try h.best(st, ds[i].dlogits.ptr, h.ids.len, h.ids.len, 1, ds[0].best.ptr + r * 16);
++        try mtp_ops.download(st, std.mem.sliceAsBytes(best_host[0 .. n_b_act * 4]), ds[0].best.ptr);
++        var next_act: usize = 0;
++        var n_step: usize = 0;
++        for (b_act[0..n_b_act], 0..) |i, r| {
++            const fk = forks[i].?;
++            const got_b = try draw.pick(h, st, o.e.gpa, ds[i], best_host[r * 4 ..][0..4].*, positions[i] + fk.at + k, sms[i], true);
++            const tb = b_stops[i].take(k, got_b.prob);
++            if (!tb.propose) continue;
++            outs[i].branch_tokens[outs[i].branch_n] = got_b.token;
++            outs[i].branch_probs[outs[i].branch_n] = got_b.prob;
++            outs[i].branch_n += 1;
++            if (!tb.more) continue;
++            if (k + 1 < cap_bs[i]) {
++                step_ds[n_step] = ds[i];
++                step_next[n_step] = .{got_b.token};
++                step_nexts[n_step] = &step_next[n_step];
++                step_rows[n_step] = ds[i].out.ptr;
++                n_step += 1;
++                b_act[next_act] = i;
++                next_act += 1;
++            }
++        }
++        if (n_step > 0) {
++            try o.forwardHeadMany(step_ds[0..n_step], step_nexts[0..n_step], step_rows[0..n_step], true);
++            for (step_ds[0..n_step]) |d| d.drafted += 1;
++        }
++        n_b_act = next_act;
++    }
++}
++
++/// Verifies a round containing at least one 2-branch tree window (alongside any linear windows) in shared `Engine.windows` passes.
++pub fn verifyWindows(
++    self: anytype,
++    wins: []const be.Window,
++    out: []be.Verified,
++    drafted: []const usize,
++    parsed: []const plan.ParsedWindow,
++    cap: usize,
++) !void {
++    if (self.ranks != null) return error.TreesNotBuilt;
++    const o = self.ops();
++    const st = o.stream();
++    var total_trees: usize = 0;
++    for (drafted) |wi| {
++        const l = try self.lane(wins[wi].stream);
++        const d = &(l.draft orelse return error.NoDraftHead);
++        const p = &parsed[wi];
++        if (l.seq.fed + p.maxSeqRows() > l.seq.cap) return error.PromptTooLong;
++        if (!d.layout.heads.eql(l.seq.heads)) return error.DraftHeads;
++        if (p.kind == .two_branch) total_trees += 1;
++    }
++    if (total_trees > 0) {
++        _ = try self.tree.ensureSlot(self.gpa, self.engine.driver, st, self.engine.heads, self.engine.kv, total_trees - 1);
++    }
++    self.engine.round_graph.clear();
++
++    const row_cap = @max(@as(usize, 1), @min(cap, plan.round_rows));
++    var next_slot: usize = 0;
++    var at: usize = 0;
++    while (at < drafted.len) {
++        var eng_wins: [2 * round_streams]prompt.Engine.Window = undefined;
++        var slot_for: [round_streams]usize = @splat(0);
++        var row0_b: [round_streams]usize = @splat(0);
++        var row0_a: [round_streams]usize = @splat(0);
++        var keeps_a: [round_streams]bool = @splat(false);
++        var n: usize = 0;
++        var eng_n: usize = 0;
++        var pass_rows: usize = 0;
++        while (at + n < drafted.len and n < round_streams) {
++            const wi = drafted[at + n];
++            const p = &parsed[wi];
++            if (n > 0 and (pass_rows + p.passRows() > row_cap or eng_n + p.passLanes() > gdn_lanes.gdn_lanes_max)) break;
++            const l = try self.lane(wins[wi].stream);
++            const d = &l.draft.?;
++            switch (p.kind) {
++                .chain => |*ch| {
++                    d.settle(&l.seq);
++                    const keeps = try o.lateBefore(&l.seq, d, ch.rows);
++                    keeps_a[n] = keeps;
++                    d.fed0 = l.seq.fed;
++                    d.rows = ch.rows;
++                    d.history = l.seq.history;
++                    d.in_think = l.seq.in_think;
++                    @memcpy(d.ids[0..ch.rows], ch.ids[0..ch.rows]);
++                    if (keeps) try mtp_ops.copyAsync(st, d.saved.ptr + d.layout.tail_at, l.seq.tail.ptr, ple_tail_n * wide * 2);
++                    row0_a[n] = pass_rows;
++                    eng_wins[eng_n] = .{
++                        .seq = &l.seq,
++                        .ids = ch.ids[0..ch.rows],
++                        .keep = if (keeps) &d.keep else null,
++                        .streams = d.streams.ptr,
++                        .logits = d.logits.ptr,
++                    };
++                    eng_n += 1;
++                    pass_rows += ch.rows;
++                    l.win = .linear;
++                },
++                .two_branch => |*tb| {
++                    const slot = next_slot;
++                    next_slot += 1;
++                    slot_for[n] = slot;
++                    const sh = &self.tree.slots.items[slot];
++                    d.settle(&l.seq);
++                    if (d.pending > 0) try o.flushLate(&l.seq, d);
++                    const keeps = try o.lateBefore(&l.seq, d, tb.rows_a);
++                    d.fed0 = l.seq.fed;
++                    d.rows = tb.rows_a;
++                    d.history = l.seq.history;
++                    d.in_think = l.seq.in_think;
++                    @memcpy(d.ids[0..tb.rows_a], tb.ids_a[0..tb.rows_a]);
++                    if (keeps) try mtp_ops.copyAsync(st, d.saved.ptr + d.layout.tail_at, l.seq.tail.ptr, ple_tail_n * wide * 2);
++                    try sh.bindSeq(&l.seq, st);
++
++                    row0_b[n] = pass_rows;
++                    eng_wins[eng_n] = .{
++                        .seq = &sh.seq,
++                        .ids = tb.ids_b[0..tb.rows_b],
++                        .keep = &sh.keep,
++                        .streams = sh.streams.ptr,
++                        .logits = sh.logits.ptr,
++                        .kv_save = sh.kv_save.ptr,
++                        .paged = if (l.seq.paged) |*pg| pg else null,
++                    };
++                    row0_a[n] = pass_rows + tb.rows_b;
++                    eng_wins[eng_n + 1] = .{
++                        .seq = &l.seq,
++                        .ids = tb.ids_a[0..tb.rows_a],
++                        .keep = if (keeps) &d.keep else null,
++                        .streams = d.streams.ptr,
++                        .logits = d.logits.ptr,
++                    };
++                    eng_n += 2;
++                    pass_rows += tb.rows_b + tb.rows_a;
++                    l.win = .{ .open_tree = .{
++                        .slot = slot,
++                        .fork = tb.fork,
++                        .len_a = tb.len_a,
++                        .len_b = tb.len_b,
++                        .rows_b = tb.rows_b,
++                        .ids_b = tb.ids_b,
++                    } };
++                },
++            }
++            n += 1;
++        }
++
++        try self.engine.windows(@TypeOf(self.tri()), self.tri(), eng_wins[0..eng_n], self.logits.ptr);
++
++        const ple_nrow = self.engine.batch_s.?.ple_nrow;
++        for (0..n) |k| {
++            const wi = drafted[at + k];
++            const l = try self.lane(wins[wi].stream);
++            const d = &l.draft.?;
++            const p = &parsed[wi];
++            switch (p.kind) {
++                .chain => |*ch| {
++                    const keeps = keeps_a[k];
++                    if (keeps) try mtp_ops.copyAsync(st, d.saved.ptr + d.layout.nrow_at, ple_nrow + row0_a[k] * wide * 2, ch.rows * wide * 2);
++                    d.open = keeps;
++                },
++                .two_branch => |*tb| {
++                    const sh = &self.tree.slots.items[slot_for[k]];
++                    try mtp_ops.copyAsync(st, sh.saved.ptr + sh.layout.nrow_at, ple_nrow + row0_b[k] * wide * 2, tb.rows_b * wide * 2);
++                    try mtp_ops.copyAsync(st, d.saved.ptr + d.layout.nrow_at, ple_nrow + row0_a[k] * wide * 2, tb.rows_a * wide * 2);
++                    try mtp_ops.copyAsync(st, d.logits.ptr + (1 + tb.len_a) * vocab * 2, sh.logits.ptr + (1 + tb.fork) * vocab * 2, tb.len_b * vocab * 2);
++                    try mtp_ops.copyAsync(st, d.streams.ptr + (1 + tb.len_a) * wide * 2, sh.streams.ptr + (1 + tb.fork) * wide * 2, tb.len_b * wide * 2);
++                    d.open = true;
++                },
++            }
++        }
++        for (0..n) |k| {
++            const wi = drafted[at + k];
++            const w = wins[wi];
++            const l = try self.lane(w.stream);
++            const d = &l.draft.?;
++            try draw.drawsAt(o.h, st, self.engine.gpa, d, w.rows(), w.positions, w.stream.sampling, w.masks, out[wi].sampled[0..w.rows()]);
++        }
++        at += n;
++    }
++}
++
++/// Commits or rolls back `l`'s last verified window (linear or 2-branch tree) along `path`; idempotent across `draft` and `keep`.
++pub fn rollbackWindow(self: anytype, l: anytype, path: []const u32) !void {
++    const d = if (l.draft) |*x| x else return error.CannotRewind;
++    switch (l.win) {
++        .linear => {
++            if (path.len == 0) return error.CannotRewind;
++            for (path, 0..) |r, i| if (r != i) return error.CannotRewind;
++            try self.ops().rollback(&l.seq, d, path.len);
++        },
++        .open_tree => |tw| {
++            const choice = try plan.classifyPath(tw.fork, tw.len_a, tw.len_b, path);
++            const keep = path.len;
++            switch (choice) {
++                .branch_a => try self.ops().rollback(&l.seq, d, keep),
++                .branch_b => {
++                    const e = self.engine;
++                    const s = if (e.batch_s) |*bs| bs else return error.CannotRewind;
++                    if (!d.layout.heads.eql(l.seq.heads)) return error.DraftHeads;
++                    for (e.layers[0..e.n_layers]) |*lw| if (lw.linear) {
++                        _ = try e.batch_k.gdnSet(lw.heads);
++                        if (!lw.heads.eql(l.seq.heads)) return error.DraftHeads;
++                    };
++                    e.round_graph.clear();
++                    const st = self.ops().stream();
++                    const sh = &self.tree.slots.items[tw.slot];
++                    try restoreAttnAll(st, &l.seq, sh.kv_save.ptr, d.fed0, keep);
++                    try roll.replayFrom(e, s, &l.seq, sh, keep);
++                    const b_tail = keep - (tw.fork + 1);
++                    try mtp_ops.copyAsync(st, d.streams.ptr + (tw.fork + 1) * wide * 2, sh.streams.ptr + (tw.fork + 1) * wide * 2, b_tail * wide * 2);
++                    l.seq.fed = d.fed0 + keep;
++                    var hist = d.history;
++                    for (tw.ids_b[0..keep]) |tok| hist = .{ hist[1], tok };
++                    l.seq.history = hist;
++                    l.seq.in_think = prompt.advanceThink(d.in_think, tw.ids_b[0..keep]);
++                    @memcpy(d.ids[0..keep], tw.ids_b[0..keep]);
++                    d.rows = keep;
++                    d.open = false;
++                    d.log_first = 0;
++                    d.pending = 0;
++                },
++            }
++            l.win = .{ .committed_tree = .{
++                .fork = tw.fork,
++                .len_a = tw.len_a,
++                .len_b = tw.len_b,
++                .kept = keep,
++            } };
++        },
++        .committed_tree => |ct| {
++            if (path.len != ct.kept) return error.CannotRewind;
++            _ = try plan.classifyPath(ct.fork, ct.len_a, ct.len_b, path);
++        },
++    }
++}
+diff --git a/zig/src/families/flashnext/cuda_mtp_tree_plan.zig b/zig/src/families/flashnext/cuda_mtp_tree_plan.zig
+new file mode 100644
+index 000000000..dfc2ef014
+--- /dev/null
++++ b/zig/src/families/flashnext/cuda_mtp_tree_plan.zig
+@@ -0,0 +1,494 @@
++//! Pure 2-branch MTP tree planning, parent/depth validation, node chances, and accepted-path classification.
++const std = @import("std");
++
++pub const max_chain: usize = 15;
++pub const max_rows: usize = 32;
++pub const round_rows: usize = 64;
++pub const max_slots: usize = 8;
++
++pub const default_max_width: usize = 4;
++pub const default_branch_depth: usize = 4;
++pub const default_top1_max: f64 = 0.88;
++pub const default_top2_min: f64 = 0.12;
++pub const default_branch_stop: f64 = -0.5;
++pub const shared_branch_stop: f64 = 0.6;
++
++pub const Config = struct {
++    enabled: bool = false,
++    max_width: usize = default_max_width,
++    branch_depth: usize = default_branch_depth,
++    top1_max: f64 = default_top1_max,
++    top2_min: f64 = default_top2_min,
++
++    pub fn minReachP2(c: Config) f64 {
++        return @min(0.08, c.top2_min * 0.65);
++    }
++
++    pub fn resolve() error{BadTreeConfig}!Config {
++        var cfg: Config = .{};
++        if (std.c.getenv("TF_FLASHNEXT_TREE_BRANCH")) |raw| {
++            const text = std.mem.trim(u8, std.mem.span(raw), " \t\r\n");
++            if (text.len == 0 or std.mem.eql(u8, text, "0")) {
++                cfg.enabled = false;
++            } else if (std.mem.eql(u8, text, "1")) {
++                cfg.enabled = true;
++            } else return error.BadTreeConfig;
++        }
++        if (std.c.getenv("TF_FLASHNEXT_TREE_MAX_WIDTH") orelse std.c.getenv("TF_FLASHNEXT_TREE_MAX_LANES")) |raw| {
++            const text = std.mem.trim(u8, std.mem.span(raw), " \t\r\n");
++            if (text.len > 0) {
++                const w = std.fmt.parseInt(usize, text, 10) catch return error.BadTreeConfig;
++                if (w < 1 or w > max_slots) return error.BadTreeConfig;
++                cfg.max_width = w;
++            }
++        }
++        if (std.c.getenv("TF_FLASHNEXT_TREE_DEPTH")) |raw| {
++            const text = std.mem.trim(u8, std.mem.span(raw), " \t\r\n");
++            if (text.len > 0) {
++                const d = std.fmt.parseInt(usize, text, 10) catch return error.BadTreeConfig;
++                if (d < 1 or d > max_chain) return error.BadTreeConfig;
++                cfg.branch_depth = d;
++            }
++        }
++        if (std.c.getenv("TF_FLASHNEXT_TREE_TOP1")) |raw| {
++            const text = std.mem.trim(u8, std.mem.span(raw), " \t\r\n");
++            if (text.len > 0) {
++                const v = std.fmt.parseFloat(f64, text) catch return error.BadTreeConfig;
++                if (!std.math.isFinite(v) or v <= 0.0 or v > 1.0) return error.BadTreeConfig;
++                cfg.top1_max = v;
++            }
++        }
++        if (std.c.getenv("TF_FLASHNEXT_TREE_TOP2")) |raw| {
++            const text = std.mem.trim(u8, std.mem.span(raw), " \t\r\n");
++            if (text.len > 0) {
++                const v = std.fmt.parseFloat(f64, text) catch return error.BadTreeConfig;
++                if (!std.math.isFinite(v) or v <= 0.0 or v > 1.0) return error.BadTreeConfig;
++                cfg.top2_min = v;
++            }
++        }
++        return cfg;
++    }
++};
++
++/// Fast pre-filter before launching top-2 reduction on the GPU: p2 <= 1 - p1 always holds.
++pub fn mayForkGreedy(cfg: Config, prob1: f64, reach: f64) bool {
++    if (!(prob1 < cfg.top1_max)) return false;
++    const upper_p2 = 1.0 - prob1;
++    return upper_p2 >= cfg.top2_min and reach * upper_p2 >= cfg.minReachP2();
++}
++
++/// Whether a greedy draft step with top-1 probability `prob1` and runner-up `prob2` spawns Branch B.
++pub fn shouldForkGreedy(cfg: Config, prob1: f64, prob2: f64, reach: f64) bool {
++    return prob1 < cfg.top1_max and prob2 >= cfg.top2_min and reach * prob2 >= cfg.minReachP2();
++}
++
++/// Whether a sampled draft step spawns Branch B on its Gumbel-max runner-up candidate.
++pub fn shouldForkSampled(cfg: Config, prob1: f64, prob2: f64, reach: f64) bool {
++    return prob1 < cfg.top1_max and prob2 >= cfg.top2_min * 0.5 and reach * prob2 >= cfg.minReachP2() * 0.5;
++}
++
++/// Branch B's continuation stop rule: conditional cumulative floor solo, per-step floor in shared rounds.
++pub fn branchStop(busy: bool, sampled: bool) f64 {
++    return if (!sampled and busy) shared_branch_stop else default_branch_stop;
++}
++
++/// Maximum tokens `[b_0, ..., b_{k-1}]` Branch B may draft so `rows_a + rows_b` fits one shared pass at `width`.
++pub fn branchBudget(cfg: Config, len_a: usize, fork: usize, count: usize, width: usize, pass_cap: usize, win_max: usize) usize {
++    if (!cfg.enabled or len_a == 0 or fork >= len_a or count <= fork) return 0;
++    const max_pass = pass_cap / @max(@as(usize, 1), width);
++    const rows_a = 1 + len_a;
++    const pass_room = max_pass -| (rows_a + 1 + fork);
++    const tree_room = win_max -| rows_a;
++    const count_room = count - fork;
++    return @min(@min(cfg.branch_depth, pass_room), @min(tree_room, count_room));
++}
++
++/// Writes draft-space parent indices (`-1` = pending row 0, `k >= 0` = draft k at row k + 1) for `len_a` + `len_b` nodes.
++pub fn writeDraftParents(len_a: usize, fork: usize, len_b: usize, out: []i32) void {
++    std.debug.assert(out.len == len_a + len_b);
++    for (0..len_a) |i| out[i] = @as(i32, @intCast(i)) - 1;
++    if (len_b > 0) {
++        std.debug.assert(fork < len_a);
++        out[len_a] = @as(i32, @intCast(fork)) - 1;
++        for (1..len_b) |j| out[len_a + j] = @intCast(len_a + j - 1);
++    }
++}
++
++/// Writes cumulative landing probability for each node of a 2-branch tree (or prefix of it).
++pub fn writeNodeChances(probs_a: []const f64, fork: usize, probs_b: []const f64, out: []f64) void {
++    const na = @min(out.len, probs_a.len);
++    var chance: f64 = 1.0;
++    for (out[0..na], probs_a[0..na]) |*o, p| {
++        chance *= p;
++        o.* = chance;
++    }
++    if (out.len > probs_a.len) {
++        const nb = out.len - probs_a.len;
++        var b_chance: f64 = if (fork == 0) 1.0 else out[fork - 1];
++        for (out[probs_a.len..], probs_b[0..nb]) |*o, p| {
++            b_chance *= p;
++            o.* = b_chance;
++        }
++    }
++}
++
++pub const TwoBranch = struct {
++    fork: usize,
++    len_a: usize,
++    len_b: usize,
++    rows_a: usize,
++    rows_b: usize,
++    ids_a: [max_rows]u32,
++    ids_b: [max_rows]u32,
++};
++
++pub const ParsedKind = union(enum) {
++    chain: struct {
++        rows: usize,
++        ids: [max_rows]u32,
++    },
++    two_branch: TwoBranch,
++};
++
++pub const ParsedWindow = struct {
++    rows: usize,
++    depths: [max_rows]u32,
++    kind: ParsedKind,
++
++    pub fn passRows(p: *const ParsedWindow) usize {
++        return switch (p.kind) {
++            .chain => |c| c.rows,
++            .two_branch => |tb| tb.rows_a + tb.rows_b,
++        };
++    }
++
++    pub fn passLanes(p: *const ParsedWindow) usize {
++        return switch (p.kind) {
++            .chain => 1,
++            .two_branch => 2,
++        };
++    }
++
++    pub fn maxSeqRows(p: *const ParsedWindow) usize {
++        return switch (p.kind) {
++            .chain => |c| c.rows,
++            .two_branch => |tb| @max(tb.rows_a, tb.rows_b),
++        };
++    }
++};
++
++/// Validates a verify window's row-space parents (`parents[0] == -1`, `0 <= parents[r] < r`) and decomposes 2-branch trees.
++pub fn parseWindow(pending: u32, tokens: []const u32, parents: ?[]const i32) error{ WindowTooWide, TreesNotBuilt }!ParsedWindow {
++    const rows = 1 + tokens.len;
++    if (rows == 0 or rows > max_rows) return error.WindowTooWide;
++    var depths: [max_rows]u32 = @splat(0);
++    if (parents == null) {
++        for (0..rows) |r| depths[r] = @intCast(r);
++        var ids: [max_rows]u32 = @splat(0);
++        ids[0] = pending;
++        if (tokens.len > 0) @memcpy(ids[1..rows], tokens);
++        return .{ .rows = rows, .depths = depths, .kind = .{ .chain = .{ .rows = rows, .ids = ids } } };
++    }
++    const ps = parents.?;
++    if (ps.len != rows or ps[0] != -1) return error.TreesNotBuilt;
++    for (1..rows) |r| {
++        const q = ps[r];
++        if (q < 0 or q >= @as(i32, @intCast(r))) return error.TreesNotBuilt;
++        depths[r] = depths[@intCast(q)] + 1;
++    }
++    var len_a: usize = 0;
++    while (1 + len_a < rows and ps[1 + len_a] == @as(i32, @intCast(len_a))) : (len_a += 1) {}
++    if (1 + len_a == rows) {
++        var ids: [max_rows]u32 = @splat(0);
++        ids[0] = pending;
++        if (tokens.len > 0) @memcpy(ids[1..rows], tokens);
++        return .{ .rows = rows, .depths = depths, .kind = .{ .chain = .{ .rows = rows, .ids = ids } } };
++    }
++    const b_start = 1 + len_a;
++    const len_b = rows - b_start;
++    const fork_i32 = ps[b_start];
++    if (fork_i32 < 0 or fork_i32 >= @as(i32, @intCast(len_a))) return error.TreesNotBuilt;
++    const fork: usize = @intCast(fork_i32);
++    for (b_start + 1..rows) |r| {
++        if (ps[r] != @as(i32, @intCast(r - 1))) return error.TreesNotBuilt;
++    }
++    const rows_a = 1 + len_a;
++    const rows_b = 1 + fork + len_b;
++    if (rows_a > max_rows or rows_b > max_rows) return error.WindowTooWide;
++    var ids_a: [max_rows]u32 = @splat(0);
++    ids_a[0] = pending;
++    @memcpy(ids_a[1..rows_a], tokens[0..len_a]);
++    var ids_b: [max_rows]u32 = @splat(0);
++    @memcpy(ids_b[0 .. 1 + fork], ids_a[0 .. 1 + fork]);
++    @memcpy(ids_b[1 + fork .. rows_b], tokens[len_a .. len_a + len_b]);
++    return .{
++        .rows = rows,
++        .depths = depths,
++        .kind = .{ .two_branch = .{
++            .fork = fork,
++            .len_a = len_a,
++            .len_b = len_b,
++            .rows_a = rows_a,
++            .rows_b = rows_b,
++            .ids_a = ids_a,
++            .ids_b = ids_b,
++        } },
++    };
++}
++
++pub const PathChoice = enum { branch_a, branch_b };
++
++/// Classifies an accepted window-row path `path` as either a prefix of Branch A (`0..keep-1`) or Branch B (`0..fork` ++ `1+len_a..`).
++pub fn classifyPath(fork: usize, len_a: usize, len_b: usize, path: []const u32) error{CannotRewind}!PathChoice {
++    if (path.len == 0 or path[0] != 0) return error.CannotRewind;
++    var all_a = path.len <= 1 + len_a;
++    if (all_a) {
++        for (path, 0..) |r, i| if (r != i) {
++            all_a = false;
++            break;
++        };
++    }
++    if (all_a) return .branch_a;
++    if (path.len <= fork + 1 or path.len > 1 + fork + len_b) return error.CannotRewind;
++    for (0..fork + 1) |i| if (path[i] != i) return error.CannotRewind;
++    for (0..path.len - (fork + 1)) |j| {
++        if (path[fork + 1 + j] != 1 + len_a + j) return error.CannotRewind;
++    }
++    return .branch_b;
++}
++
++test "2-branch draft parents and cumulative node chances match lanes rowParents and tree reach" {
++    const t = std.testing;
++    // Primary chain of 4 (a0..a3), secondary branch of 3 (b0..b2) forked at step 2 (after a0, a1 -> parent draft 1 = row 2).
++    var parents: [7]i32 = undefined;
++    writeDraftParents(4, 2, 3, &parents);
++    try t.expectEqualSlices(i32, &.{ -1, 0, 1, 2, 1, 4, 5 }, &parents);
++
++    // Convert to window-row parents (row 0 = pending, row r = draft r - 1) as core/lanes/accept.zig rowParents does.
++    var row_parents: [8]i32 = undefined;
++    row_parents[0] = -1;
++    for (parents, 1..) |q, r| row_parents[r] = if (q < 0) 0 else q + 1;
++    try t.expectEqualSlices(i32, &.{ -1, 0, 1, 2, 3, 2, 5, 6 }, &row_parents);
++
++    const tokens = [_]u32{ 10, 11, 12, 13, 20, 21, 22 };
++    const parsed = try parseWindow(99, &tokens, &row_parents);
++    try t.expectEqual(@as(usize, 8), parsed.rows);
++    try t.expectEqualSlices(u32, &.{ 0, 1, 2, 3, 4, 3, 4, 5 }, parsed.depths[0..8]);
++    const tb = parsed.kind.two_branch;
++    try t.expectEqual(@as(usize, 2), tb.fork);
++    try t.expectEqual(@as(usize, 4), tb.len_a);
++    try t.expectEqual(@as(usize, 3), tb.len_b);
++    try t.expectEqualSlices(u32, &.{ 99, 10, 11, 12, 13 }, tb.ids_a[0..tb.rows_a]);
++    try t.expectEqualSlices(u32, &.{ 99, 10, 11, 20, 21, 22 }, tb.ids_b[0..tb.rows_b]);
++    try t.expectEqual(@as(usize, 11), parsed.passRows());
++
++    // Node chances: b0 multiplies a1's cumulative chance (0.9 * 0.8 = 0.72).
++    var chances: [7]f64 = undefined;
++    writeNodeChances(&.{ 0.9, 0.8, 0.6, 0.9 }, 2, &.{ 0.3, 0.95, 0.9 }, &chances);
++    try t.expectApproxEqAbs(@as(f64, 0.9), chances[0], 1e-12);
++    try t.expectApproxEqAbs(@as(f64, 0.72), chances[1], 1e-12);
++    try t.expectApproxEqAbs(@as(f64, 0.72 * 0.3), chances[4], 1e-12);
++    try t.expectApproxEqAbs(@as(f64, 0.72 * 0.3 * 0.95), chances[5], 1e-12);
++}
++
++test "fork at draft 0 hangs Branch B directly off the pending token (row 0)" {
++    const t = std.testing;
++    var parents: [5]i32 = undefined;
++    writeDraftParents(3, 0, 2, &parents);
++    try t.expectEqualSlices(i32, &.{ -1, 0, 1, -1, 3 }, &parents);
++
++    var row_parents: [6]i32 = undefined;
++    row_parents[0] = -1;
++    for (parents, 1..) |q, r| row_parents[r] = if (q < 0) 0 else q + 1;
++    const parsed = try parseWindow(7, &.{ 10, 11, 12, 20, 21 }, &row_parents);
++    const tb = parsed.kind.two_branch;
++    try t.expectEqual(@as(usize, 0), tb.fork);
++    try t.expectEqualSlices(u32, &.{ 7, 10, 11, 12 }, tb.ids_a[0..tb.rows_a]);
++    try t.expectEqualSlices(u32, &.{ 7, 20, 21 }, tb.ids_b[0..tb.rows_b]);
++    try t.expectEqualSlices(u32, &.{ 0, 1, 2, 3, 1, 2 }, parsed.depths[0..6]);
++
++    var chances: [5]f64 = undefined;
++    writeNodeChances(&.{ 0.6, 0.9, 0.9 }, 0, &.{ 0.35, 0.9 }, &chances);
++    try t.expectApproxEqAbs(@as(f64, 0.35), chances[3], 1e-12);
++    try t.expectApproxEqAbs(@as(f64, 0.315), chances[4], 1e-12);
++}
++
++test "classifyPath distinguishes shared trunk, Branch A, Branch B, and invalid paths" {
++    const t = std.testing;
++    // fork = 2, len_a = 4 (rows 1..4), len_b = 3 (rows 5..7)
++    try t.expectEqual(PathChoice.branch_a, try classifyPath(2, 4, 3, &.{0}));
++    try t.expectEqual(PathChoice.branch_a, try classifyPath(2, 4, 3, &.{ 0, 1, 2 })); // shared trunk up to fork
++    try t.expectEqual(PathChoice.branch_a, try classifyPath(2, 4, 3, &.{ 0, 1, 2, 3, 4 })); // full Branch A
++    try t.expectEqual(PathChoice.branch_b, try classifyPath(2, 4, 3, &.{ 0, 1, 2, 5 })); // first token of Branch B
++    try t.expectEqual(PathChoice.branch_b, try classifyPath(2, 4, 3, &.{ 0, 1, 2, 5, 6, 7 })); // full Branch B
++
++    try t.expectError(error.CannotRewind, classifyPath(2, 4, 3, &.{}));
++    try t.expectError(error.CannotRewind, classifyPath(2, 4, 3, &.{ 0, 1, 5 })); // skipped row 2
++    try t.expectError(error.CannotRewind, classifyPath(2, 4, 3, &.{ 0, 1, 2, 5, 7 })); // skipped row 6
++    try t.expectError(error.CannotRewind, classifyPath(2, 4, 3, &.{ 0, 1, 2, 5, 6, 7, 8 })); // past len_b
++}
++
++test "branchBudget fits c=1 and c=4 into one 64-row pass and respects remaining token count" {
++    const t = std.testing;
++    const cfg: Config = .{ .enabled = true, .branch_depth = 4 };
++    // c = 1: plenty of room up to branch_depth, tapered only when fork nears count
++    try t.expectEqual(@as(usize, 4), branchBudget(cfg, 8, 0, 8, 1, 64, 32));
++    try t.expectEqual(@as(usize, 4), branchBudget(cfg, 8, 3, 8, 1, 64, 32));
++    try t.expectEqual(@as(usize, 2), branchBudget(cfg, 8, 6, 8, 1, 64, 32));
++    // c = 4: max_pass = 16 per stream; len_a = 8 (rows_a = 9) + (1 + fork + len_b) <= 16
++    try t.expectEqual(@as(usize, 4), branchBudget(cfg, 8, 0, 8, 4, 64, 32)); // 9 + 1 + 4 = 14 <= 16
++    try t.expectEqual(@as(usize, 4), branchBudget(cfg, 8, 2, 8, 4, 64, 32)); // 9 + 3 + 4 = 16 <= 16
++    try t.expectEqual(@as(usize, 1), branchBudget(cfg, 8, 5, 8, 4, 64, 32)); // 9 + 6 + 1 = 16 <= 16
++    try t.expectEqual(@as(usize, 0), branchBudget(cfg, 8, 6, 8, 4, 64, 32)); // 9 + 7 = 16 -> 0 room left
++}
++
++test "parseWindow rejects 3-branch trees and malformed parent tables" {
++    const t = std.testing;
++    // 3 branches from root: rows 1, 2, 3 all pointing to 0 -> rejected cleanly
++    try t.expectError(error.TreesNotBuilt, parseWindow(1, &.{ 2, 3, 4 }, &.{ -1, 0, 0, 0 }));
++    // Parent >= child
++    try t.expectError(error.TreesNotBuilt, parseWindow(1, &.{ 2, 3 }, &.{ -1, 1, 1 }));
++    // Trimmed chain with non-null parents is recognized as .chain
++    const ch = try parseWindow(5, &.{ 6, 7 }, &.{ -1, 0, 1 });
++    try t.expect(ch.kind == .chain);
++    try t.expectEqualSlices(u32, &.{ 5, 6, 7 }, ch.kind.chain.ids[0..3]);
++}
++
++test "mayForkGreedy is a conservative superset of shouldForkGreedy for all simplex pairs" {
++    const t = std.testing;
++    const cfg: Config = .{ .enabled = true };
++    var i: usize = 1;
++    while (i < 100) : (i += 1) {
++        const p1 = @as(f64, @floatFromInt(i)) / 100.0;
++        var j: usize = 0;
++        while (i + j <= 100) : (j += 1) {
++            const p2 = @as(f64, @floatFromInt(j)) / 100.0;
++            for ([_]f64{ 1.0, 0.8, 0.5, 0.25, 0.1 }) |reach| {
++                if (shouldForkGreedy(cfg, p1, p2, reach)) {
++                    try t.expect(mayForkGreedy(cfg, p1, reach));
++                }
++            }
++        }
++    }
++    try t.expect(shouldForkGreedy(cfg, 0.62, 0.28, 0.9));
++    try t.expect(!shouldForkGreedy(cfg, 0.92, 0.08, 1.0));
++    try t.expect(shouldForkSampled(cfg, 0.55, 0.10, 0.8));
++}
++
++test "acceptPath walk over 2-branch tree matches shadow-lane logits and hidden-row compaction" {
++    const t = std.testing;
++    // Tree: pending=50, Branch A=[10, 11, 12, 13], fork=1 (after 10), Branch B=[21, 22, 23]
++    // Flat tokens = [10, 11, 12, 13, 21, 22, 23], rows = 8:
++    //   row 0: 50 (depth 0), predicts next after [50]
++    //   row 1: 10 (depth 1), predicts next after [50, 10]
++    //   row 2: 11 (depth 2), predicts next after [50, 10, 11]
++    //   row 3: 12 (depth 3), predicts next after [50, 10, 11, 12]
++    //   row 4: 13 (depth 4), predicts next after [50, 10, 11, 12, 13]
++    //   row 5: 21 (depth 2), predicts next after [50, 10, 21]
++    //   row 6: 22 (depth 3), predicts next after [50, 10, 21, 22]
++    //   row 7: 23 (depth 4), predicts next after [50, 10, 21, 22, 23]
++    var draft_parents: [7]i32 = undefined;
++    writeDraftParents(4, 1, 3, &draft_parents);
++    var row_parents: [8]i32 = undefined;
++    row_parents[0] = -1;
++    for (draft_parents, 1..) |q, r| row_parents[r] = if (q < 0) 0 else q + 1;
++    const flat_tokens = [_]u32{ 10, 11, 12, 13, 21, 22, 23 };
++    const parsed = try parseWindow(50, &flat_tokens, &row_parents);
++    const tb = parsed.kind.two_branch;
++
++    // Simulate shadow verify row layout:
++    // w_a runs ids_a = [50, 10, 11, 12, 13] -> draws_a = [10, 21, 99, 99, 99] (target prefers 21 over 11 at fork!)
++    // w_b runs ids_b = [50, 10, 21, 22, 23] -> draws_b = [10, 21, 22, 77, 88] (target accepts 21, 22, then emits bonus 77!)
++    const draws_a = [_]u32{ 10, 21, 99, 99, 99 };
++    const draws_b = [_]u32{ 10, 21, 22, 77, 88 };
++    var sampled: [8]u32 = undefined;
++    @memcpy(sampled[0..tb.rows_a], &draws_a);
++    @memcpy(sampled[1 + tb.len_a .. 1 + tb.len_a + tb.len_b], draws_b[1 + tb.fork .. tb.rows_b]);
++
++    // Exact core/lanes/accept.zig:acceptPath walk:
++    var row_tokens: [8]u32 = undefined;
++    row_tokens[0] = 50;
++    @memcpy(row_tokens[1..8], &flat_tokens);
++    var path_buf: [8]u32 = undefined;
++    var path_len: usize = 1;
++    path_buf[0] = 0;
++    var at_row: usize = 0;
++    while (true) {
++        const want = sampled[at_row];
++        var next_row: ?usize = null;
++        for (at_row + 1..8) |r| {
++            if (row_parents[r] == @as(i32, @intCast(at_row)) and row_tokens[r] == want) {
++                next_row = r;
++                break;
++            }
++        }
++        const hit = next_row orelse break;
++        path_buf[path_len] = @intCast(hit);
++        path_len += 1;
++        at_row = hit;
++    }
++    const path = path_buf[0..path_len];
++    const bonus = sampled[at_row];
++    try t.expectEqualSlices(u32, &.{ 0, 1, 5, 6 }, path);
++    try t.expectEqual(@as(u32, 77), bonus);
++    try t.expectEqual(PathChoice.branch_b, try classifyPath(tb.fork, tb.len_a, tb.len_b, path));
++
++    // Verify hidden-row compaction in rollbackWindow:
++    // d.streams[0..rows_a] starts with hidden(ids_a), sh.streams[0..rows_b] has hidden(ids_b).
++    // Copying sh.streams[fork+1..keep] into d.streams[fork+1..keep] produces hidden([50, 10, 21, 22]),
++    // which aligns 1:1 with r.follow = [10, 21, 22, 77] (each hidden(x_i) paired with next token x_{i+1})!
++    var d_streams = [_]u32{ 500, 100, 110, 120, 130 };
++    const sh_streams = [_]u32{ 500, 100, 210, 220, 230 };
++    const keep = path.len;
++    @memcpy(d_streams[tb.fork + 1 .. keep], sh_streams[tb.fork + 1 .. keep]);
++    try t.expectEqualSlices(u32, &.{ 500, 100, 210, 220 }, d_streams[0..keep]);
++}
++
++test "Config.resolve parses TF_FLASHNEXT_TREE_* env vars and rejects invalid settings" {
++    const t = std.testing;
++    const c = struct {
++        extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
++        extern "c" fn unsetenv(name: [*:0]const u8) c_int;
++    };
++    const vars = [_][*:0]const u8{
++        "TF_FLASHNEXT_TREE_BRANCH",
++        "TF_FLASHNEXT_TREE_MAX_WIDTH",
++        "TF_FLASHNEXT_TREE_MAX_LANES",
++        "TF_FLASHNEXT_TREE_DEPTH",
++        "TF_FLASHNEXT_TREE_TOP1",
++        "TF_FLASHNEXT_TREE_TOP2",
++    };
++    defer for (vars) |v| {
++        _ = c.unsetenv(v);
++    };
++    for (vars) |v| _ = c.unsetenv(v);
++
++    const def = try Config.resolve();
++    try t.expect(!def.enabled);
++    try t.expectEqual(@as(usize, 4), def.max_width);
++    try t.expectEqual(@as(usize, 4), def.branch_depth);
++
++    _ = c.setenv("TF_FLASHNEXT_TREE_BRANCH", "1", 1);
++    _ = c.setenv("TF_FLASHNEXT_TREE_MAX_WIDTH", "6", 1);
++    _ = c.setenv("TF_FLASHNEXT_TREE_DEPTH", "5", 1);
++    _ = c.setenv("TF_FLASHNEXT_TREE_TOP1", "0.85", 1);
++    _ = c.setenv("TF_FLASHNEXT_TREE_TOP2", "0.15", 1);
++    const custom = try Config.resolve();
++    try t.expect(custom.enabled);
++    try t.expectEqual(@as(usize, 6), custom.max_width);
++    try t.expectEqual(@as(usize, 5), custom.branch_depth);
++    try t.expectApproxEqAbs(@as(f64, 0.85), custom.top1_max, 1e-12);
++    try t.expectApproxEqAbs(@as(f64, 0.15), custom.top2_min, 1e-12);
++
++    _ = c.setenv("TF_FLASHNEXT_TREE_BRANCH", "yes", 1);
++    try t.expectError(error.BadTreeConfig, Config.resolve());
++    _ = c.setenv("TF_FLASHNEXT_TREE_BRANCH", "1", 1);
++    _ = c.setenv("TF_FLASHNEXT_TREE_MAX_WIDTH", "0", 1);
++    try t.expectError(error.BadTreeConfig, Config.resolve());
++    _ = c.setenv("TF_FLASHNEXT_TREE_MAX_WIDTH", "4", 1);
++    _ = c.setenv("TF_FLASHNEXT_TREE_DEPTH", "16", 1);
++    try t.expectError(error.BadTreeConfig, Config.resolve());
++    _ = c.setenv("TF_FLASHNEXT_TREE_DEPTH", "4", 1);
++    _ = c.setenv("TF_FLASHNEXT_TREE_TOP1", "1.5", 1);
++    try t.expectError(error.BadTreeConfig, Config.resolve());
++}
+diff --git a/zig/src/families/flashnext/cuda_prompt_windows.zig b/zig/src/families/flashnext/cuda_prompt_windows.zig
+index 5175ef6d1..8a242af3d 100644
+--- a/zig/src/families/flashnext/cuda_prompt_windows.zig
++++ b/zig/src/families/flashnext/cuda_prompt_windows.zig
+@@ -22,7 +22,7 @@ pub fn forwardGraph(e: *Engine, comptime Tri: type, p: *batch.Pass(Tri), seq: *S
+ }
+ 
+ /// A stream's window in a shared pass: its rows, and where its rollback rows, hidden rows and scores go (0: none).
+-pub const Window = struct { seq: *Seq, ids: []const u32, keep: ?*const batch.Keep = null, streams: u64 = 0, logits: u64 = 0 };
++pub const Window = struct { seq: *Seq, ids: []const u32, keep: ?*const batch.Keep = null, streams: u64 = 0, logits: u64 = 0, kv_save: u64 = 0, paged: ?*const @import("cuda_pages.zig").Paged = null };
+ 
+ /// Several streams' windows in one batched pass, each row's bits its lone pass's; `out` holds every row's scores.
+ pub fn windows(e: *Engine, comptime Tri: type, tri: Tri, wins: []const Window, out: u64) !void {
+@@ -48,7 +48,7 @@ pub fn windows(e: *Engine, comptime Tri: type, tri: Tri, wins: []const Window, o
+     const scores = try e.reserveScores(cap, s.cap);
+     var at: usize = 0;
+     for (wins, lanes) |w, *l| {
+-        l.* = .{ .seq = w.seq.view(scores), .pos = w.seq.fed, .rows = w.ids.len, .keep = w.keep, .streams = w.streams, .logits = w.logits };
++        l.* = .{ .seq = w.seq.view(scores), .pos = w.seq.fed, .rows = w.ids.len, .keep = w.keep, .streams = w.streams, .logits = w.logits, .kv_save = w.kv_save, .paged = w.paged };
+         @memcpy(ids[at..][0..w.ids.len], w.ids);
+         @memset(untaught[at..][0..w.ids.len], w.seq.untaught);
+         at += w.ids.len;
+@@ -71,7 +71,10 @@ pub fn windows(e: *Engine, comptime Tri: type, tri: Tri, wins: []const Window, o
+     const media = for (wins) |w| {
+         if (w.seq.media != null) break true;
+     } else false;
+-    if (window_graph.enabled() and reads == .none and p.m.pocket == null and e.collective == null and !media) {
++    const paged_save = for (wins) |w| {
++        if (w.kv_save != 0 and w.paged != null) break true;
++    } else false;
++    if (window_graph.enabled() and reads == .none and p.m.pocket == null and e.collective == null and !media and !paged_save) {
+         // on one GPU: staged, then the pass as a graph keyed by every lane's buffers
+         const attn = @import("cuda_batch_lanes.zig").useAttn(&p, ids.len);
+         const key = window_graph.SharedKey.init(lanes, s, scores, @intFromPtr(p.m.layers.ptr), out, attn);
+diff --git a/zig/src/families/flashnext/cuda_window_graph.zig b/zig/src/families/flashnext/cuda_window_graph.zig
+index e1ec60ac3..44c5d94d2 100644
+--- a/zig/src/families/flashnext/cuda_window_graph.zig
++++ b/zig/src/families/flashnext/cuda_window_graph.zig
+@@ -148,6 +148,11 @@ pub const SharedKey = struct {
+         var rows: usize = 0;
+         for (lanes) |l| {
+             h.fixed(l.rows);
++            if (l.kv_save != 0) {
++                const pooled_blocks = (l.pos + l.rows) / wt.index_ratio - l.pos / wt.index_ratio;
++                h.fixed(@intFromBool(pooled_blocks > 0));
++                h.values(&[_]u64{ l.kv_save, l.pos, pooled_blocks });
++            }
+             h.geometry(.at(l.pos + l.rows, l.seq.cap));
+             h.values(&[_]u64{ l.seq.gen, pieces(l.seq), l.seq.cap, l.streams, l.logits });
+             h.keep(l.keep);

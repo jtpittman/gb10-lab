@@ -1,0 +1,570 @@
+diff --git a/zig/src/families/flashnext/cuda_batch_head.zig b/zig/src/families/flashnext/cuda_batch_head.zig
+index a20a788bb..b864ecab3 100644
+--- a/zig/src/families/flashnext/cuda_batch_head.zig
++++ b/zig/src/families/flashnext/cuda_batch_head.zig
+@@ -78,6 +78,9 @@ pub fn head(self: anytype, logits_host: ?[]u8) !void {
+ /// Column tiles keep their own reduction order; each gathered row restores global vocabulary order.
+ pub fn projectHead(self: anytype, out: u64, n: usize) !void {
+     const s = self.s;
++    const prompt = self.hooks.prompt;
++    self.hooks.prompt = false;
++    defer self.hooks.prompt = prompt;
+     if (self.m.head.n == vocab) {
+         _ = try self.lane(s.mixed, s.xsm, self.m.head, out, s.dummy, n, 1);
+         return;
+diff --git a/zig/src/families/flashnext/cuda_lanes_explain.zig b/zig/src/families/flashnext/cuda_lanes_explain.zig
+index e95d8a0b7..106f67e6b 100644
+--- a/zig/src/families/flashnext/cuda_lanes_explain.zig
++++ b/zig/src/families/flashnext/cuda_lanes_explain.zig
+@@ -7,7 +7,7 @@ pub fn open(err: anyerror) ?[]const u8 {
+         error.FlashNextRanksNeedModelopt => "--tp 2 splits Flash Next's ModelOpt checkpoints only; serve this MLX checkpoint on one GPU, without --tp",
+         error.FlashNextRanksOnCapturedGlue => "--tp 2 runs Flash Next's own glue, not a captured set: set TENSORFOLD_CUDA_KERNELS=native, or serve on one GPU",
+         error.BadFlashNextKvPages, error.BadFlashNextPageTest, error.FlashNextPagesUnsupported, error.UnsupportedCheckpoint => explain(err),
+-        error.BadDraftExperts, error.BadThinkExperts, error.UnsupportedLearningFormat, error.TrainingOnCapturedGlue => explain(err),
++        error.BadDraftExperts, error.BadThinkExperts, error.BadMainHead, error.UnsupportedLearningFormat, error.TrainingOnCapturedGlue => explain(err),
+         else => null,
+     };
+ }
+@@ -30,6 +30,7 @@ pub fn explain(err: anyerror) ?[]const u8 {
+         error.TrainingOnCapturedGlue => "--slide trains on Flash Next's own glue: serve it without TENSORFOLD_CUDA_KERNELS",
+         error.BadDraftExperts => "TF_FLASHNEXT_DRAFT_EXPERTS takes 1..10 routed experts for the MTP draft head",
+         error.BadThinkExperts => "TF_FLASHNEXT_THINK_EXPERTS takes 1..10 routed experts for <think> decode/verify passes",
++        error.BadMainHead => "TF_FLASHNEXT_MAIN_HEAD takes bf16, mxfp8 or affine4 for the main language head",
+     };
+ }
+ 
+@@ -38,6 +39,7 @@ test "--tp refusals at load are worded, and a request's words stay out of a load
+     for ([_]anyerror{ error.FlashNextRanksOverTwo, error.FlashNextRanksNeedModelopt, error.FlashNextRanksOnCapturedGlue }) |e|
+         try t.expect(open(e) != null);
+     try t.expectEqualStrings(explain(error.UnsupportedLearningFormat).?, open(error.UnsupportedLearningFormat).?);
++    try t.expectEqualStrings(explain(error.BadMainHead).?, open(error.BadMainHead).?);
+     // generic errors other load paths raise at one GPU too, and a request's out-of-memory, keep cuda.zig's own words
+     for ([_]anyerror{ error.UnsupportedQuantization, error.BadRank, error.OutOfDeviceMemory, error.PromptTooLong }) |e|
+         try t.expect(open(e) == null);
+diff --git a/zig/src/families/flashnext/cuda_lanes_load.zig b/zig/src/families/flashnext/cuda_lanes_load.zig
+index b96a34193..eb419f0de 100644
+--- a/zig/src/families/flashnext/cuda_lanes_load.zig
++++ b/zig/src/families/flashnext/cuda_lanes_load.zig
+@@ -23,6 +23,7 @@ pub fn open(comptime F: type, gpa: std.mem.Allocator, io: std.Io, ctx: *const cu
+     _ = try @import("cuda_modelopt_threads.zig").configured(); // TF_FLASHNEXT_LOAD_THREADS, refused before any load
+     _ = try mtp.draftExperts(); // TF_FLASHNEXT_DRAFT_EXPERTS, refused before any load
+     _ = try prompt.thinkExperts(); // TF_FLASHNEXT_THINK_EXPERTS, refused before any load
++    _ = try prompt.mainHeadMode(); // TF_FLASHNEXT_MAIN_HEAD, refused before any load
+     const mode = try config.mode(gpa, io, dir);
+     if (o.tp != 1 and mode != .modelopt) return error.FlashNextRanksNeedModelopt;
+     if (o.tp != 1 and captured != null) return error.FlashNextRanksOnCapturedGlue;
+diff --git a/zig/src/families/flashnext/cuda_launch.zig b/zig/src/families/flashnext/cuda_launch.zig
+index c3e7d18bd..a274f9449 100644
+--- a/zig/src/families/flashnext/cuda_launch.zig
++++ b/zig/src/families/flashnext/cuda_launch.zig
+@@ -15,6 +15,7 @@ pub const modelopt_experts = @import("cuda_modelopt_experts.zig");
+ pub const moe_native = @import("cuda_moe_native.zig");
+ pub const hc = @import("cuda_hc.zig");
+ pub const draft_affine = @import("cuda_draft_affine.zig");
++pub const main_head = @import("cuda_main_head.zig");
+ pub const qmm = @import("cuda_qmm.zig");
+ /// The batched pass's and its prompt tiles' symbols and launch sizes, which the contract's tests launch.
+ pub const batch_state = @import("cuda_batch_state.zig");
+@@ -506,6 +507,7 @@ test {
+     _ = row_path;
+     _ = @import("cuda_mtp_check.zig");
+     _ = @import("cuda_draft_affine.zig");
++    _ = main_head;
+     _ = @import("cuda_head.zig");
+     _ = @import("cuda_heads.zig");
+     _ = @import("cuda_batch_kernels.zig");
+diff --git a/zig/src/families/flashnext/cuda_main_head.zig b/zig/src/families/flashnext/cuda_main_head.zig
+new file mode 100644
+index 000000000..91a9a93a3
+--- /dev/null
++++ b/zig/src/families/flashnext/cuda_main_head.zig
+@@ -0,0 +1,79 @@
++//! Main language-head loader supporting BF16, load-time OCP MXFP8, and group-32 affine-4 (TF_FLASHNEXT_MAIN_HEAD).
++const std = @import("std");
++const cuda = @import("cuda");
++const wt = @import("cuda_prompt_wt.zig");
++const projection = @import("cuda_projection.zig");
++const head_shard = @import("cuda_head.zig");
++const threads = @import("cuda_modelopt_threads.zig");
++pub const quant = @import("cuda_mxfp8_quant.zig");
++
++pub const Mode = quant.Mode;
++pub const parseMode = quant.parseMode;
++pub const mode = quant.mode;
++
++pub fn load(gpa: std.mem.Allocator, driver: *cuda.Driver, store: *wt.Store, world: usize, rank: usize, role: Mode) !wt.Q4 {
++    const head_tensor = try store.tensor("language_model.lm_head.weight");
++    const sharded = try head_shard.enabled();
++    if (head_tensor.dtype == .bf16) {
++        if (!head_tensor.is(.bf16, &.{ wt.vocab, wt.dims })) return error.UnexpectedTensor;
++        switch (role) {
++            .bf16 => {
++                const src = if (sharded) try head_shard.shard(head_tensor, world, rank) else head_tensor;
++                return projection.dense(gpa, driver, src);
++            },
++            .mxfp8 => {
++                if (sharded) return error.BadHeadSharding;
++                const n = wt.vocab;
++                const k = wt.dims;
++                const count = n * k;
++                const codes = try gpa.alloc(u8, count);
++                defer gpa.free(codes);
++                const scales = try gpa.alloc(u8, count / 32);
++                defer gpa.free(scales);
++                try quant.quantizeMxfp8Rows(head_tensor.bytes, codes, scales, n, k, try threads.configured());
++                const q = try projection.mxfp8(
++                    gpa,
++                    driver,
++                    .{ .dtype = .f8_e4m3, .rank = 2, .shape = .{ n, k, 1, 1, 1 }, .bytes = codes },
++                    .{ .dtype = .u8, .rank = 2, .shape = .{ n, k / 32, 1, 1, 1 }, .bytes = scales },
++                );
++                if (rank == 0) {
++                    const mb = @as(f64, @floatFromInt(q.w.len + q.s.len)) / 1e6;
++                    std.log.info("flashnext: quantized main lm_head from bf16 to mxfp8 ({d}x{d}, {d:.1} MB)", .{ n, k, mb });
++                }
++                return q;
++            },
++            .affine4 => {
++                if (sharded) return error.BadHeadSharding;
++                const n = wt.vocab;
++                const k = wt.dims;
++                const words = try gpa.alloc(u8, n * (k / 2));
++                defer gpa.free(words);
++                const scales = try gpa.alloc(u8, n * (k / 16));
++                defer gpa.free(scales);
++                const biases = try gpa.alloc(u8, scales.len);
++                defer gpa.free(biases);
++                try quant.quantizeAffine4Rows(head_tensor.bytes, words, scales, biases, n, k, try threads.configured());
++                const q = try wt.uploadQ4(gpa, driver, words, scales, biases, n, k / 8);
++                if (rank == 0) {
++                    const mb = @as(f64, @floatFromInt(q.w.len + q.s.len + q.b.len)) / 1e6;
++                    std.log.info("flashnext: quantized main lm_head from bf16 to affine4 ({d}x{d}, {d:.1} MB)", .{ n, k, mb });
++                }
++                return q;
++            },
++        }
++    }
++    if (sharded) return error.BadHeadSharding;
++    if (role == .mxfp8) return error.UnsupportedQuantization;
++    var buf: [80]u8 = undefined;
++    const head_w = try wt.join3(gpa, store, &buf, "language_model.lm_head", "");
++    defer gpa.free(head_w.w);
++    defer gpa.free(head_w.s);
++    defer gpa.free(head_w.b);
++    if (head_w.w.len != wt.vocab * (wt.dims / 8) * 4) return error.UnexpectedTensor;
++    return wt.uploadQ4(gpa, driver, head_w.w, head_w.s, head_w.b, wt.vocab, wt.dims / 8);
++}
++
++test {
++    _ = quant;
++}
+diff --git a/zig/src/families/flashnext/cuda_mxfp8_quant.zig b/zig/src/families/flashnext/cuda_mxfp8_quant.zig
+new file mode 100644
+index 000000000..49cc3352a
+--- /dev/null
++++ b/zig/src/families/flashnext/cuda_mxfp8_quant.zig
+@@ -0,0 +1,355 @@
++//! Host BF16-to-MXFP8 (OCP E4M3FN + UE8M0 group-32) and affine-4 main-head quantization and TF_FLASHNEXT_MAIN_HEAD.
++const std = @import("std");
++const affine = @import("cuda_draft_affine.zig");
++
++pub const Mode = enum { bf16, mxfp8, affine4 };
++
++pub fn parseMode(raw: ?[]const u8) error{BadMainHead}!Mode {
++    const s = raw orelse return .bf16;
++    const text = std.mem.trim(u8, s, " \t\r\n");
++    if (text.len == 0 or std.mem.eql(u8, text, "bf16")) return .bf16;
++    if (std.mem.eql(u8, text, "mxfp8")) return .mxfp8;
++    if (std.mem.eql(u8, text, "affine4")) return .affine4;
++    return error.BadMainHead;
++}
++
++pub fn mode() error{BadMainHead}!Mode {
++    return parseMode(if (std.c.getenv("TF_FLASHNEXT_MAIN_HEAD")) |v| std.mem.span(v) else null);
++}
++
++pub fn bf16ToF32(bits: u16) f32 {
++    return @bitCast(@as(u32, bits) << 16);
++}
++
++pub const e4m3_lut: [256]f32 = blk: {
++    @setEvalBranchQuota(10_000);
++    var t: [256]f32 = undefined;
++    for (&t, 0..) |*v, b| {
++        const exp: i32 = @intCast((b >> 3) & 0xF);
++        const man: f32 = @floatFromInt(b & 7);
++        const mag: f32 = if (b & 0x7f == 0x7f) std.math.nan(f32) else if (exp == 0) std.math.ldexp(man, -9) else std.math.ldexp(8.0 + man, exp - 10);
++        v.* = if (b & 0x80 != 0) -mag else mag;
++    }
++    break :blk t;
++};
++
++pub fn e4m3ToF32(code: u8) f32 {
++    return e4m3_lut[code];
++}
++
++/// UE8M0 byte to FP32 power of two 2^(exp - 127), matching qmmf.cu e8m0f (byte 0 is 2^-127, byte 255 is NaN).
++pub fn e8m0ToF32(exp: u8) f32 {
++    return @bitCast(if (exp == 0) @as(u32, 0x0040_0000) else if (exp == 255) @as(u32, 0x7fc0_0000) else @as(u32, exp) << 23);
++}
++
++fn e8m0Inv(exp: u8) f32 {
++    return @bitCast(if (exp == 0) @as(u32, 0x7f00_0000) else if (exp == 254) @as(u32, 0x0040_0000) else @as(u32, 254 - exp) << 23);
++}
++
++/// Round finite FP32 `x` to nearest-even OCP float8_e4m3fn, saturating magnitudes at 448.0 (never emitting 0x7f/0xff).
++pub fn f32ToE4m3(x: f32) u8 {
++    const bits: u32 = @bitCast(x);
++    const sign: u8 = @intCast((bits >> 24) & 0x80);
++    const abs_bits: u32 = bits & 0x7fff_ffff;
++    if (abs_bits >= 0x43e0_0000) return sign | 0x7e;
++    if (abs_bits < 0x3c80_0000) {
++        const mag: f32 = @bitCast(abs_bits);
++        const sum_bits: u32 = @bitCast(mag + @as(f32, 16384.0));
++        return sign | @as(u8, @intCast(sum_bits & 0xF));
++    }
++    const half: u32 = 0x0007_ffff + ((abs_bits >> 20) & 1);
++    const rounded: u32 = abs_bits + half;
++    return sign | @as(u8, @intCast((rounded >> 20) - (120 << 3)));
++}
++
++/// Quantize 32 little-endian BF16 values (`src[0..64]`) into E4M3FN `codes_out` and a 2-candidate MSE UE8M0 exponent.
++pub fn quantizeBlock32(src: []const u8, codes_out: *[32]u8) error{UnexpectedTensor}!u8 {
++    if (src.len != 64) return error.UnexpectedTensor;
++    var vals: [32]f32 = undefined;
++    var amax_bits: u32 = 0;
++    for (&vals, 0..) |*dst, i| {
++        const b16 = std.mem.readInt(u16, src[i * 2 ..][0..2], .little);
++        if (b16 & 0x7f80 == 0x7f80) return error.UnexpectedTensor;
++        const b32 = @as(u32, b16) << 16;
++        amax_bits = @max(amax_bits, b32 & 0x7fff_ffff);
++        dst.* = @bitCast(b32);
++    }
++    if (amax_bits == 0) {
++        @memset(codes_out, 0);
++        return 0;
++    }
++    const exp_i: i32 = @intCast(amax_bits >> 23);
++    const bump: i32 = @intFromBool((amax_bits & 0x007f_ffff) > 0x0060_0000);
++    const e_hi: u8 = @intCast(std.math.clamp(if (exp_i == 0) @as(i32, 0) else exp_i - 8 + bump, 0, 254));
++    const sc_hi = e8m0ToF32(e_hi);
++    const inv_hi = e8m0Inv(e_hi);
++    var q_hi: [32]u8 = undefined;
++    var mse_hi: f32 = 0;
++    for (vals, &q_hi) |v, *q| {
++        const c = f32ToE4m3(v * inv_hi);
++        q.* = c;
++        const diff = e4m3_lut[c] * sc_hi - v;
++        mse_hi += diff * diff;
++    }
++    if (e_hi == 0) {
++        codes_out.* = q_hi;
++        return 0;
++    }
++    const e_lo: u8 = e_hi - 1;
++    const sc_lo = e8m0ToF32(e_lo);
++    const inv_lo = e8m0Inv(e_lo);
++    var q_lo: [32]u8 = undefined;
++    var mse_lo: f32 = 0;
++    for (vals, &q_lo) |v, *q| {
++        const c = f32ToE4m3(v * inv_lo);
++        q.* = c;
++        const diff = e4m3_lut[c] * sc_lo - v;
++        mse_lo += diff * diff;
++    }
++    if (mse_lo < mse_hi) {
++        codes_out.* = q_lo;
++        return e_lo;
++    }
++    codes_out.* = q_hi;
++    return e_hi;
++}
++
++const max_workers = 32;
++
++/// Quantize BF16 `[n, k]` into row-major E4M3FN `codes` `[n, k]` and UE8M0 `scales` `[n, k / 32]` across `threads`.
++pub fn quantizeMxfp8Rows(bf16_bytes: []const u8, codes: []u8, scales: []u8, n: usize, k: usize, threads: usize) error{UnexpectedTensor}!void {
++    if (n == 0 or k == 0 or k % 32 != 0) return error.UnexpectedTensor;
++    const count = std.math.mul(usize, n, k) catch return error.UnexpectedTensor;
++    const raw_len = std.math.mul(usize, count, 2) catch return error.UnexpectedTensor;
++    if (bf16_bytes.len != raw_len or codes.len != count or scales.len != count / 32) return error.UnexpectedTensor;
++    const Work = struct {
++        src: []const u8,
++        codes: []u8,
++        scales: []u8,
++        k: usize,
++        lo: usize,
++        hi: usize,
++        failed: bool = false,
++        fn run(w: *@This()) void {
++            const groups = w.k / 32;
++            for (w.lo..w.hi) |r| {
++                for (0..groups) |g| {
++                    const elem = r * w.k + g * 32;
++                    w.scales[r * groups + g] = quantizeBlock32(w.src[elem * 2 ..][0..64], w.codes[elem..][0..32]) catch {
++                        w.failed = true;
++                        return;
++                    };
++                }
++            }
++        }
++    };
++    const t_n = if (n < 256) 1 else @max(1, @min(@min(threads, max_workers), n));
++    if (t_n == 1) {
++        var one: Work = .{ .src = bf16_bytes, .codes = codes, .scales = scales, .k = k, .lo = 0, .hi = n };
++        one.run();
++        if (one.failed) return error.UnexpectedTensor;
++        return;
++    }
++    const per = (n + t_n - 1) / t_n;
++    var works: [max_workers]Work = undefined;
++    var handles: [max_workers]?std.Thread = @splat(null);
++    for (0..t_n) |t| {
++        works[t] = .{ .src = bf16_bytes, .codes = codes, .scales = scales, .k = k, .lo = @min(n, t * per), .hi = @min(n, (t + 1) * per) };
++        handles[t] = std.Thread.spawn(.{}, Work.run, .{&works[t]}) catch blk: {
++            works[t].run();
++            break :blk null;
++        };
++    }
++    for (handles[0..t_n]) |h| if (h) |th| th.join();
++    for (works[0..t_n]) |w| if (w.failed) return error.UnexpectedTensor;
++}
++
++/// Quantize BF16 `[n, k]` into group-32 affine-4 `words`, BF16 `scales` and BF16 `biases` across `threads`.
++pub fn quantizeAffine4Rows(bf16_bytes: []const u8, words: []u8, scales: []u8, biases: []u8, n: usize, k: usize, threads: usize) error{UnexpectedTensor}!void {
++    if (n == 0 or k == 0 or k % 32 != 0) return error.UnexpectedTensor;
++    const count = std.math.mul(usize, n, k) catch return error.UnexpectedTensor;
++    const raw_len = std.math.mul(usize, count, 2) catch return error.UnexpectedTensor;
++    if (bf16_bytes.len != raw_len or words.len != count / 2 or scales.len != count / 16 or biases.len != scales.len)
++        return error.UnexpectedTensor;
++    const Work = struct {
++        src: []const u8,
++        words: []u8,
++        scales: []u8,
++        biases: []u8,
++        k: usize,
++        lo: usize,
++        hi: usize,
++        failed: bool = false,
++        fn run(w: *@This()) void {
++            const w_stride = w.k / 2;
++            const s_stride = w.k / 16;
++            for (w.lo..w.hi) |r| {
++                affine.row(
++                    w.src[r * w.k * 2 ..][0 .. w.k * 2],
++                    w.words[r * w_stride ..][0..w_stride],
++                    w.scales[r * s_stride ..][0..s_stride],
++                    w.biases[r * s_stride ..][0..s_stride],
++                ) catch {
++                    w.failed = true;
++                    return;
++                };
++            }
++        }
++    };
++    const t_n = if (n < 256) 1 else @max(1, @min(@min(threads, max_workers), n));
++    if (t_n == 1) {
++        var one: Work = .{ .src = bf16_bytes, .words = words, .scales = scales, .biases = biases, .k = k, .lo = 0, .hi = n };
++        one.run();
++        if (one.failed) return error.UnexpectedTensor;
++        return;
++    }
++    const per = (n + t_n - 1) / t_n;
++    var works: [max_workers]Work = undefined;
++    var handles: [max_workers]?std.Thread = @splat(null);
++    for (0..t_n) |t| {
++        works[t] = .{ .src = bf16_bytes, .words = words, .scales = scales, .biases = biases, .k = k, .lo = @min(n, t * per), .hi = @min(n, (t + 1) * per) };
++        handles[t] = std.Thread.spawn(.{}, Work.run, .{&works[t]}) catch blk: {
++            works[t].run();
++            break :blk null;
++        };
++    }
++    for (handles[0..t_n]) |h| if (h) |th| th.join();
++    for (works[0..t_n]) |w| if (w.failed) return error.UnexpectedTensor;
++}
++
++fn refToE4m3Val(x: f64) f64 {
++    const a = @min(@abs(x), 448.0);
++    if (a == 0) return if (std.math.signbit(x)) -0.0 else 0.0;
++    const e = @max(std.math.floor(std.math.log2(a)), -6.0);
++    const step = std.math.pow(f64, 2.0, e - 3.0);
++    var q = @round(a / step);
++    if (@abs(a / step - std.math.trunc(a / step) - 0.5) < 1e-12 and @mod(q, 2.0) == 1.0) q -= 1.0;
++    return std.math.copysign(@min(q * step, 448.0), x);
++}
++
++test "parseMode accepts unset, blank, bf16, mxfp8 and affine4 and refuses unknown modes" {
++    try std.testing.expectEqual(Mode.bf16, try parseMode(null));
++    try std.testing.expectEqual(Mode.bf16, try parseMode(""));
++    try std.testing.expectEqual(Mode.bf16, try parseMode("  \t\n "));
++    try std.testing.expectEqual(Mode.bf16, try parseMode("bf16"));
++    try std.testing.expectEqual(Mode.mxfp8, try parseMode("mxfp8"));
++    try std.testing.expectEqual(Mode.affine4, try parseMode("affine4"));
++    for ([_][]const u8{ "fp8", "nvfp4", "int4", "MXFP8", "1", "0" }) |bad| {
++        try std.testing.expectError(error.BadMainHead, parseMode(bad));
++    }
++}
++
++test "f32ToE4m3 and e8m0ToF32 match exact IEEE nearest-even FP64 references across all BF16 bit patterns" {
++    try std.testing.expect(std.math.isNan(e4m3ToF32(0x7f)) and std.math.isNan(e4m3ToF32(0xff)));
++    try std.testing.expect(std.math.isNan(e8m0ToF32(255)));
++    try std.testing.expectEqual(@as(u32, 0x0040_0000), @as(u32, @bitCast(e8m0ToF32(0))));
++    for (0..255) |e| {
++        const ue: u8 = @intCast(e);
++        const sc: f64 = e8m0ToF32(ue);
++        const inv: f64 = e8m0Inv(ue);
++        try std.testing.expectEqual(std.math.pow(f64, 2.0, @as(f64, @floatFromInt(@as(i32, ue) - 127))), sc);
++        try std.testing.expectEqual(@as(f64, 1.0), sc * inv);
++    }
++    for (0..65536) |raw| {
++        const b16: u16 = @intCast(raw);
++        if (b16 & 0x7f80 == 0x7f80) continue;
++        const v = bf16ToF32(b16);
++        const code = f32ToE4m3(v);
++        try std.testing.expect(code != 0x7f and code != 0xff);
++        try std.testing.expectEqual(@as(f32, @floatCast(refToE4m3Val(v))), e4m3ToF32(code));
++        try std.testing.expectEqual(std.math.signbit(v), (code & 0x80) != 0);
++    }
++    try std.testing.expectEqual(@as(u8, 0x00), f32ToE4m3(std.math.ldexp(@as(f32, 1.0), -10)));
++    try std.testing.expectEqual(@as(u8, 0x02), f32ToE4m3(std.math.ldexp(@as(f32, 3.0), -10)));
++    try std.testing.expectEqual(@as(u8, 0x08), f32ToE4m3(std.math.ldexp(@as(f32, 15.0), -10)));
++    try std.testing.expectEqual(@as(u8, 0x38), f32ToE4m3(1.0625));
++    try std.testing.expectEqual(@as(u8, 0x3a), f32ToE4m3(1.1875));
++    try std.testing.expectEqual(@as(u8, 0x7e), f32ToE4m3(432.0));
++    try std.testing.expectEqual(@as(u8, 0x7e), f32ToE4m3(447.999));
++    try std.testing.expectEqual(@as(u8, 0xfe), f32ToE4m3(-1e6));
++}
++
++test "BF16-to-MXFP8 round-trip handles zeros, subnormals, negatives, outliers, large vectors and threaded rows" {
++    var src: [6 * 32 * 2]u8 = @splat(0);
++    for (16..32) |i| std.mem.writeInt(u16, src[i * 2 ..][0..2], 0x8000, .little);
++    for (0..32) |i| {
++        const t: f32 = @floatFromInt(i);
++        const pos_neg = @sin(t * 0.41) * 0.08 + @cos(t * 1.13) * 0.03;
++        std.mem.writeInt(u16, src[(32 + i) * 2 ..][0..2], affine.bf16(pos_neg), .little);
++        const neg_only = -(@abs(@sin(t * 0.29)) * 3.5 + 0.05);
++        std.mem.writeInt(u16, src[(64 + i) * 2 ..][0..2], affine.bf16(neg_only), .little);
++        std.mem.writeInt(u16, src[(96 + i) * 2 ..][0..2], @intCast(1 + i * 3), .little);
++        const big = (if (i & 1 == 0) @as(f32, 1.0) else @as(f32, -1.0)) * std.math.ldexp(@as(f32, 1.0 + @as(f32, @floatFromInt(i)) / 32.0), 120);
++        std.mem.writeInt(u16, src[(128 + i) * 2 ..][0..2], affine.bf16(big), .little);
++        const outlier = if (i == 0) @as(f32, 450.0) else @sin(t * 0.73) * 180.0;
++        std.mem.writeInt(u16, src[(160 + i) * 2 ..][0..2], affine.bf16(outlier), .little);
++    }
++    var codes: [6 * 32]u8 = undefined;
++    var scales: [6]u8 = undefined;
++    try quantizeMxfp8Rows(&src, &codes, &scales, 6, 32, 1);
++    try std.testing.expectEqual(@as(u8, 0), scales[0]);
++    for (codes[0..32]) |c| try std.testing.expectEqual(@as(u8, 0), c);
++    try std.testing.expectEqual(@as(u8, 0), scales[3]);
++    try std.testing.expectEqual(@as(u8, 128), scales[5]);
++    for (1..6) |row| {
++        try std.testing.expect(scales[row] <= 254);
++        const sc: f64 = e8m0ToF32(scales[row]);
++        var err_sq: f64 = 0;
++        var norm_sq: f64 = 0;
++        for (0..32) |i| {
++            const idx = row * 32 + i;
++            try std.testing.expect(codes[idx] != 0x7f and codes[idx] != 0xff);
++            const orig: f64 = bf16ToF32(std.mem.readInt(u16, src[idx * 2 ..][0..2], .little));
++            const recon: f64 = @as(f64, e4m3ToF32(codes[idx])) * sc;
++            const d = recon - orig;
++            err_sq += d * d;
++            norm_sq += orig * orig;
++        }
++        const rel = @sqrt(err_sq / norm_sq);
++        try std.testing.expect(rel < (if (row == 3) @as(f64, 0.12) else @as(f64, 0.04)));
++    }
++    var bad = src;
++    std.mem.writeInt(u16, bad[0..2], 0x7f80, .little);
++    try std.testing.expectError(error.UnexpectedTensor, quantizeMxfp8Rows(&bad, &codes, &scales, 6, 32, 1));
++    std.mem.writeInt(u16, bad[0..2], 0xffc1, .little);
++    try std.testing.expectError(error.UnexpectedTensor, quantizeMxfp8Rows(&bad, &codes, &scales, 6, 32, 1));
++
++    const n = 300;
++    const k = 64;
++    const wide_src = try std.testing.allocator.alloc(u8, n * k * 2);
++    defer std.testing.allocator.free(wide_src);
++    for (0..n * k) |i| {
++        const v = @sin(@as(f32, @floatFromInt(i)) * 0.017) * 0.25;
++        std.mem.writeInt(u16, wide_src[i * 2 ..][0..2], affine.bf16(v), .little);
++    }
++    const c1 = try std.testing.allocator.alloc(u8, n * k);
++    defer std.testing.allocator.free(c1);
++    const s1 = try std.testing.allocator.alloc(u8, n * (k / 32));
++    defer std.testing.allocator.free(s1);
++    const c4 = try std.testing.allocator.alloc(u8, n * k);
++    defer std.testing.allocator.free(c4);
++    const s4 = try std.testing.allocator.alloc(u8, n * (k / 32));
++    defer std.testing.allocator.free(s4);
++    try quantizeMxfp8Rows(wide_src, c1, s1, n, k, 1);
++    try quantizeMxfp8Rows(wide_src, c4, s4, n, k, 4);
++    try std.testing.expectEqualSlices(u8, c1, c4);
++    try std.testing.expectEqualSlices(u8, s1, s4);
++
++    const w1 = try std.testing.allocator.alloc(u8, n * (k / 2));
++    defer std.testing.allocator.free(w1);
++    const as1 = try std.testing.allocator.alloc(u8, n * (k / 16));
++    defer std.testing.allocator.free(as1);
++    const ab1 = try std.testing.allocator.alloc(u8, n * (k / 16));
++    defer std.testing.allocator.free(ab1);
++    const w4 = try std.testing.allocator.alloc(u8, n * (k / 2));
++    defer std.testing.allocator.free(w4);
++    const as4 = try std.testing.allocator.alloc(u8, n * (k / 16));
++    defer std.testing.allocator.free(as4);
++    const ab4 = try std.testing.allocator.alloc(u8, n * (k / 16));
++    defer std.testing.allocator.free(ab4);
++    try quantizeAffine4Rows(wide_src, w1, as1, ab1, n, k, 1);
++    try quantizeAffine4Rows(wide_src, w4, as4, ab4, n, k, 4);
++    try std.testing.expectEqualSlices(u8, w1, w4);
++    try std.testing.expectEqualSlices(u8, as1, as4);
++    try std.testing.expectEqualSlices(u8, ab1, ab4);
++}
+diff --git a/zig/src/families/flashnext/cuda_prompt.zig b/zig/src/families/flashnext/cuda_prompt.zig
+index 3cafa00e0..cec150bb2 100644
+--- a/zig/src/families/flashnext/cuda_prompt.zig
++++ b/zig/src/families/flashnext/cuda_prompt.zig
+@@ -10,6 +10,8 @@ const fb = @import("cuda_fn_back.zig");
+ const pocket = @import("cuda_pocket.zig");
+ const chunks = @import("cuda_chunk.zig");
+ pub const kv_format = @import("cuda_kv.zig");
++pub const main_head = @import("cuda_main_head.zig");
++pub const mainHeadMode = main_head.mode;
+ const layers_n = weights.layers_n;
+ const linear_n = weights.linear_n;
+ const attn_n = weights.attn_n;
+@@ -175,6 +177,7 @@ pub const Engine = struct {
+         const busy = try chunkRows();
+         const chunk = try chunks.soloRows(busy, false);
+         const think_k = try thinkExperts();
++        const head_mode = try mainHeadMode();
+         const e = try gpa.create(Engine);
+         errdefer gpa.destroy(e);
+         e.gpa = gpa;
+@@ -205,20 +208,7 @@ pub const Engine = struct {
+         e.eos = try ple.eosOf(gpa, io, e.model_dir);
+         e.mixer = try loadHc(gpa, driver, &e.store, "language_model.model.hyper_connection_mixer", false);
+         errdefer e.mixer.free();
+-        const head_tensor = try e.store.tensor("language_model.lm_head.weight");
+-        if (head_tensor.dtype == .bf16) {
+-            if (!head_tensor.is(.bf16, &.{ vocab, dims })) return error.UnexpectedTensor;
+-            e.head_q = try @import("cuda_projection.zig").dense(gpa, driver, if (try @import("cuda_head.zig").enabled()) try @import("cuda_head.zig").shard(head_tensor, world, rank) else head_tensor);
+-        } else {
+-            if (try @import("cuda_head.zig").enabled()) return error.BadHeadSharding;
+-            var buf: [80]u8 = undefined;
+-            const head_w = try join3(gpa, &e.store, &buf, "language_model.lm_head", "");
+-            defer gpa.free(head_w.w);
+-            defer gpa.free(head_w.s);
+-            defer gpa.free(head_w.b);
+-            if (head_w.w.len != vocab * (dims / 8) * 4) return error.UnexpectedTensor;
+-            e.head_q = try uploadQ4(gpa, driver, head_w.w, head_w.s, head_w.b, vocab, dims / 8);
+-        }
++        e.head_q = try main_head.load(gpa, driver, &e.store, world, rank, head_mode);
+         errdefer e.head_q.free();
+         var pack_mod = try cuda.Module.load(driver, cuda.kernels.experts_pack);
+         defer pack_mod.unload();
+@@ -634,4 +624,5 @@ test {
+     _ = chunks;
+     _ = sizes;
+     _ = kv_format;
++    _ = main_head;
+ }

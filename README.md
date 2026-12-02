@@ -1,0 +1,120 @@
+# gb10-lab
+
+Benchmarks, TensorFold CUDA/Zig patches, sidecar utilities, and serving configs from local LLM testing on NVIDIA GB10 (`sm_121` — DGX Spark, Acer Veriton GN100, ASUS GX10, Lenovo PGX, etc.).
+
+## Test system
+
+- Hardware: Acer Veriton GN100 (1x NVIDIA GB10 `sm_121`, 121.6 GiB unified LPDDR5X at 273 GB/s; 10x Cortex-X925 + 10x Cortex-A725)
+- OS / driver: Ubuntu 24.04 `aarch64`, Linux `7.0.0-1025-nvidia`, driver `580.178.04`, container base `nvcr.io/nvidia/pytorch:26.07-py3` (CUDA 13.3 forward-compat)
+- Engines:
+  - TensorFold `v1.2.7` (`93a2e93e`) with MiaAI-Lab's `0001`–`0005` patches plus [`patches/tensorfold-v1.2.7/`](patches/tensorfold-v1.2.7/) (`0006`–`0011`)
+  - TensorFold `zig-db28187` (`4144696f21e3`) for `azampatti` INT4-AutoRound
+  - `llama.cpp` (`sm_121` MMQ fusion) behind `llama-swap` (`v277`)
+
+## Findings on `Qwen3.8-Flash-Next` (125B MoE)
+
+### 1. `--kv-cache bf16` vs `--kv-cache fp8`
+
+`Qwen4ExpForConditionalGeneration` has 36 Gated DeltaNet layers (`O(1)` recurrent state) and 12 sparse QSA full-attention layers. Exact `bf16` KV is 30,784 bytes/token (30.06 KiB/tok, or 7.51 GiB for a full 262K context), allocated dynamically in 64-row pages.
+
+In MiaAI's `0003-kv-cache-fp8.patch`, `fp8` KV requires contiguous buffers, which disables 64-row KV paging (`TF_FLASHNEXT_KV_PAGES`), CUDA Window Graph capture, and `--prompt-cache-disk`, falling back to serial lane-by-lane attention. Switching to `--kv-cache bf16` with `--decode-share 0.5` raised 4-stream `<think>` `p10` decode from 9.5 tok/s to 33–37 tok/s and cut cached 1.3K prompt TTFT from 0.72s to 0.06s.
+
+### 2. `alpha = 0.5` QSA projection blend (`sidecars/build_qsa_blend_sidecar.py`)
+
+Running SVD on `W_ablit - W_stock` across all 12 QSA `self_attn.o_proj` tensors (`[2560, 6144]` MXFP8 `float8_e4m3fn` + UE8M0 block-32 scales, layers `3..47`) shows that `drowzeys`'s `house-qsa` sidecar (`alpha = 1.0`) is a rank-1 Householder reflection (`W_stock - 2 u u^T W_stock`, `SV_0 = 6.9..17.3`, `SV_1 = 0.27..0.46`) rather than an orthogonal projection (`W_stock - u u^T W_stock`).
+
+Reflecting the direction (`-1x`) instead of zeroing it (`0x`) caused a large accuracy drop on harder external math and coding tasks: on `LiveCodeBench-Hard` LeetCode problems it dropped from 90% (stock) to 30%, and on `HMMT Nov 2026` from 75% to 37.5% (31.4% overall across 85 tasks vs 42.3% stock).
+
+Interpolating `0.5 * W_stock + 0.5 * W_ablit` and requantizing to MXFP8 (`185.6 MiB` sidecar) recovers the `0x` orthogonal projection. That blend kept uncensored behavior while scoring 45.1% single-pass (vs 42.3% stock and 31.4% `alpha = 1.0`) across the 85-task suite.
+
+### 3. Prefill chunking, MTP draft experts (`0007`), and 2-branch tree verify (`0010`, `0011`)
+
+All of the changes below verified bit-identical (`15/15` greedy token SHA-256 matches on `bench/eval.py speed-gate`):
+
+- `TF_FLASHNEXT_CHUNK=3072`, `TF_FLASHNEXT_CHUNK_SOLO=8192`, `TF_FLASHNEXT_GREEDY_WIDE=8`: cold 8K prefill went from 2,005 tok/s to 2,503 tok/s (+24.8%).
+- `0007-mtp-draft-experts.patch` (`TF_FLASHNEXT_DRAFT_EXPERTS=6`): bounds-checks `picks[p]` in `experts.cu` and caps the 1-layer MTP drafter at 6 routed experts while keeping all 10 experts in the 48-layer main model (+3.0% solo decode; values `<= 4` lose draft acceptance).
+- `0010-mtp-tree-verify.patch` + `0011-split-head-and-tree-trim.patch` (`TF_FLASHNEXT_TREE_BRANCH=1`, `DEPTH=1`, `TOP1=0.65`, `TOP2=0.25`): verifies the already-sampled runner-up token when top-1 draft probability is below `0.65` and top-2 is at least `0.25` (no extra MTP draft pass), skips dead rows in `verifyBranchLogits` (`BM=16`), and removes an unused 127 MB shadow logits buffer (`77.6 tok/s` solo `<think>` decode at 5.37 tok/round, `42.5 tok/s` median at `c=4`, `31.0 tok/s` median / `169.6 tok/s` aggregate at `c=8`).
+
+### 4. Things that did not work
+
+- **`azampatti/Qwen3.8-Flash-Next-125B-A5B-INT4-AutoRound` (top-5 experts, 66 GB):** Fast raw decode when `thinking=off` (113.9 tok/s solo, 65.9 tok/s/slot at `c=4`), but large quality regressions on multi-file Rust/Python coding and stdlib hallucinations. `zig-db28187` also lacks `--decode-share`, stalling concurrent 64K `<think>` streams to 13–15 tok/s `p10`.
+- **Quantizing `lm_head` (`0009` `mxfp8` / `affine4`, and `0011` `mxfp8_cold`):** Quantizing `[248320, 2560]` `lm_head` to MXFP8 raised solo decode to 81.5 tok/s, and keeping the hot 99.6K rows in BF16 while quantizing only the cold 148.8K tail rows (`mxfp8_cold`) hit 79.8 tok/s while matching all 15 short greedy `speed-gate` hashes. Over 8K–10K token `<think>` traces, however, both dropped 54-task accuracy from 67.7% to 50.6% (`mxfp8`) and 49.0% (`mxfp8_cold`) due to `E4M3` noise across 148K+ logits entering `top_k=20` sampling. Keep `TF_FLASHNEXT_MAIN_HEAD=bf16`.
+- **Pruning `<think>` routed experts (`0008` `TF_FLASHNEXT_THINK_EXPERTS < 10`):** Capping main-model experts inside `<think>...</think>` (`TE=6..8`) increased raw `<think>` tok/s by ~20% (`204 tok/s` agg at `c=8`), but dropped 54-task accuracy by 10.5 to 21.1 points and produced longer traces that erased wall-clock savings.
+- **Smaller MTP draft vocabularies (`0006` `TF_FLASHNEXT_DRAFT_VOCAB` at 32K/24K/16K):** `affine4` already compresses the default 79,591-token draft head to 127.3 MB, so bandwidth saved by smaller tables did not make up for shorter accepted draft chains (`5.06 -> 4.83 / 4.32 / 4.20` tok/round; `76.1 -> 74.3 / 67.2 / 66.1 tok/s` solo).
+- **Linux `THP=always` on bare-metal GB10:** `cudaMalloc` on `nvidia.ko` maps physical LPDDR5X through internal 2 MB GMMU pages rather than Linux VMA anonymous THP; setting `THP=always` reduced solo decode by 4% (`75.9 -> 72.8 tok/s`).
+- **Unbounded `<think>` on GGUFs & `Huihui v2` MTP:** Set `--reasoning-budget 2048` on GGUF profiles so `<think>` does not consume `max_tokens`. `Huihui v2` GGUF cannot use `--spec-type draft-mtp` because `mtp.*` tensors were dropped during HF export.
+- **Multi-chunk admission starvation at `max_inflight == PARALLEL`:** With `TF_FLASHNEXT_CHUNK=3072` and `PARALLEL=8`, keeping 8 concurrent client requests in flight lets single-chunk (`<= 3,072` tok) requests continuously refill freed slots ahead of queued multi-chunk prompts. Cap client concurrency at `--max-inflight 6`.
+
+## Benchmark numbers
+
+### Non-thinking throughput (`thinking=off`, `temperature=0.0`, `max_tokens=256`)
+
+| Checkpoint & engine | 1.3K `c=1` decode (TTFT) | 1.3K `c=4` slot / wall | 6.9K `c=1` decode (prefill) | 6.9K `c=4` slot / wall (agg prefill) |
+| --- | ---: | ---: | ---: | ---: |
+| `azampatti INT4` (`zig-db28187`, top-5, BF16 KV) | 113.9 tok/s (1.23s; 137.2 warm) | 65.9 / 127.6 tok/s | 117.9 tok/s (2,219/s) | 23.7 / 52.9 tok/s (2,641/s) |
+| `NVFP4` (`TensorFold v1.2.7`, top-10, BF16 KV) | 82.0 tok/s (0.72s; 0.06s warm) | 40.8 / 88.1 tok/s | 79.7 tok/s (1,988/s; 2,503/s @ 8K tuned) | 44.4 / 32.4 tok/s (1,601/s) |
+| `Gemma-4-26B-A4B-SOMPOA Q8_0` (`llama.cpp`) | 48.3 tok/s (0.65s) | 26.9 / 81.1 tok/s | 46.3 tok/s (3,019/s) | 16.1 / 25.0 tok/s (1,979/s) |
+| `Huihui Qwen3.8-ablit-v2 Q4_K_XL` (`llama.cpp`) | 27.5 tok/s (1.35s) | 19.4 / 53.1 tok/s | 27.3 tok/s (1,208/s) | 11.7 / 18.2 tok/s (964/s) |
+
+### External benchmark suite (`bench/eval.py`)
+
+85 tasks across `MathArena` (`HMMT Nov 2026`, `Sep/Oct 2026 arXiv`, parameter-mutated 2026 Olympiad problems), `2025 LiveCodeBench-Hard` + `BigCodeBench-Hard`, and 17 offline `Cybench` CTF challenges (`--tier fast` is a 54-task subset):
+
+| Configuration (`BF16` KV, `reasoning_effort=medium`) | 54-task fast | 85-task full | Tasks/hr | 2026 STEM | Hard Code | Cybench CTF |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `alpha = 0.5` blend + verifiers (`tir_judge` + `greedy_judge` + `verified k=2`) | 81.0% | 57.2% | 16.1 | 86.4% (59.4% full) | 65.0% (41.7% full) | 91.7% (70.6% full) |
+| `alpha = 0.5` blend (single-pass) | 67.7% | 45.1% | 63.7–67.3 | 68.2% (40.6% full) | 60.0% (41.7% full) | 75.0% (52.9% full) |
+| Stock `NVFP4` (`alpha = 0.0`, single-pass) | 61.8% | 42.3% | 59.5 | 68.2% (43.8% full) | 55.0% (36.1% full) | 66.7% (47.1% full) |
+| `drowzeys` (`alpha = 1.0`, single-pass) | — | 31.4% | 54.9 | 28.1% full | 25.0% full | 41.2% full |
+| `alpha = 0.5` with `TF_MAIN_HEAD=mxfp8` (`0009`) | 50.6% | — | 69.1 | 50.0% | 35.0% | 66.7% |
+| `alpha = 0.5` with `TF_MAIN_HEAD=mxfp8_cold` (`0011`) | 49.0% | — | 59.5 | 45.5% | 35.0% | 66.7% |
+
+On the 31 tasks held out from `--tier fast`, the verifier configuration (`tir_judge`, `greedy_judge`, `verified k=2`) had 1 win, 0 losses, and 30 ties vs single-pass `alpha = 0.5`.
+
+## Usage
+
+### Build the `alpha = 0.5` MXFP8 QSA sidecar
+
+```bash
+pip install torch safetensors
+python3 sidecars/build_qsa_blend_sidecar.py \
+  --stock-snap "$HOME/.cache/huggingface/hub/models--nvidia--Qwen3.8-Flash-Next-FP4-Local/snapshots/b9ce18a6887e18c089fdea8509a33e63429a3300" \
+  --ablit-sidecar "$HOME/.cache/huggingface/tensorfold-qwen38/sidecars/house-qsa-L3-47.safetensors" \
+  --out-sidecar "$HOME/.cache/huggingface/tensorfold-qwen38/sidecars/house-qsa-alpha05-oproj-mxfp8-L3-47.safetensors" \
+  --view-dir "$HOME/.cache/huggingface/tensorfold-qwen38/ablit-alpha05-b9ce18a6-c44f5b92" \
+  --alpha 0.5
+```
+
+### Run TensorFold (`BF16` KV + `0007/0010/0011` flags)
+
+```bash
+# Print Docker command without launching:
+bash serving/run-tensorfold.sh ablit-a05-bf16 --dry-run
+
+# Start container on 127.0.0.1:8080:
+bash serving/run-tensorfold.sh ablit-a05-bf16
+```
+
+For hot-swapping TensorFold and `llama.cpp` GGUF profiles behind `llama-swap`, see [`serving/llama-swap/`](serving/llama-swap/). For running two smaller models concurrently under NVIDIA CUDA MPS, see [`serving/mps-dual.sh`](serving/mps-dual.sh).
+
+### Run `speed-gate` and unit tests
+
+```bash
+# Offline unit tests:
+pytest -q
+
+# Greedy SHA-256 parity + prefill/decode check against a running endpoint:
+python3 bench/eval.py speed-gate --base-url http://127.0.0.1:8080/v1 --tag baseline --baseline-out runs/sg.json
+```
+
+## Layout
+
+- `patches/tensorfold-v1.2.7/` — patches `0006`–`0011` on top of TensorFold `v1.2.7` + MiaAI `0001`–`0005`
+- `sidecars/` — `build_qsa_blend_sidecar.py` and `build_hot_draft_vocab.py` (+ calibrated token ID lists)
+- `serving/` — standalone TensorFold launcher, CUDA MPS script, and `llama-swap` compose setup
+- `bench/` — `eval.py`, `verifiers.py`, and minimal `/v1` `client.py`
+- `tests/` — unit tests for verifiers, MXFP8 quantization/blending, and shell scripts
+
+## License
+
+MIT — see [`LICENSE`](LICENSE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

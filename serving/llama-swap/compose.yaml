@@ -1,0 +1,53 @@
+services:
+  llamacpp:
+    # Expects TensorFold v1.2.7 built with MiaAI-Lab 0001..0005 + gb10-lab 0006..0011 patches.
+    image: ${GB10_LLM_IMAGE:-tensorfold-qwen38:v1.2.7-split-head}
+    container_name: gb10-llama-swap
+    restart: unless-stopped
+    user: "${GB10_UID_GID:-1000:1000}"
+    cpuset: "${GB10_CPUSET:-5-9,15-19}"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    shm_size: "16g"
+    ulimits:
+      memlock: -1
+      stack: 67108864
+    ports:
+      - "${GB10_BIND_IP:-127.0.0.1}:${GB10_PORT:-8080}:8080"
+    networks:
+      - llama_isolated
+    environment:
+      HOME: /tmp
+      CUDA_VISIBLE_DEVICES: "0"
+      TF_EXTRA_ALLOWED_HOSTS: "${TF_EXTRA_ALLOWED_HOSTS:-}"
+    entrypoint:
+      - "/opt/nvidia/nvidia_entrypoint.sh"
+      - "/opt/llama-swap/llama-swap"
+      - "-config"
+      - "/opt/llama/llama-swap.yaml"
+      - "-listen"
+      - "0.0.0.0:8080"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    volumes:
+      - ${LLAMA_SWAP_BIN:-${HOME}/models/llama-swap-v277/llama-swap}:/opt/llama-swap/llama-swap:ro
+      - ${LLAMA_BIN_DIR:-${HOME}/models/llama-bin}:/opt/llama-bin:ro
+      - ./run-gb10-llm.sh:/opt/llama/run-gb10-llm.sh:ro
+      - ./llama-swap.yaml:/opt/llama/llama-swap.yaml:ro
+      - ${MODELS_DIR:-${HOME}/models}:/models:ro
+      - ${HF_CACHE_DIR:-${HOME}/.cache/huggingface}:/hf-cache:ro
+      - ${TF_KERNEL_CACHE:-${HOME}/.cache/tensorfold-qwen38/kernels}:/cache
+      - ${TF_PROMPT_CACHE:-${HOME}/.cache/tensorfold-qwen38/prompt-disk-cache}:/prompt-cache
+
+networks:
+  llama_isolated:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-llamacpp

@@ -1,0 +1,422 @@
+diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
+index aeda2268f..38db503db 100644
+--- a/zig/src/families/flashnext/cuda_batch.zig
++++ b/zig/src/families/flashnext/cuda_batch.zig
+@@ -448,6 +448,37 @@ pub fn Pass(comptime Tri: type) type {
+             return self.moeBlockKeep(lw, .{});
+         }
+ 
++        /// Whether this main-model non-prompt pass caps `<think>` rows' routed experts via `s.row_topk`.
++        pub fn useThinkCap(self: *const Self) bool {
++            if (self.m.layers.len <= 1 or self.hooks.prompt or self.hooks.moe_add != null) return false;
++            if (self.hooks.keep) |kp| if (kp.layers[0].moe_x != 0) return false;
++            return self.k.forms.think_experts < slots - 1;
++        }
++
++        /// Fills `out` [ids.len] with each row's routed expert budget (`think_experts` inside `<think>`, else `10`).
++        pub fn fillRowTopk(self: *const Self, ids: []const u32, out: []i32) void {
++            const think_k: i32 = @intCast(self.k.forms.think_experts);
++            const full_k: i32 = @intCast(slots - 1);
++            const advance = @import("cuda_prompt.zig").advanceThink;
++            if (self.lanes.len == 0) {
++                var cur = self.seq.in_think;
++                for (ids, out) |tok, *dst| {
++                    cur = advance(cur, (&tok)[0..1]);
++                    dst.* = if (cur) think_k else full_k;
++                }
++                return;
++            }
++            var row0: usize = 0;
++            for (self.lanes) |l| {
++                var cur = l.seq.in_think;
++                for (ids[row0..][0..l.rows], out[row0..][0..l.rows]) |tok, *dst| {
++                    cur = advance(cur, (&tok)[0..1]);
++                    dst.* = if (cur) think_k else full_k;
++                }
++                row0 += l.rows;
++            }
++        }
++
+         /// moeBlock, keeping its input, experts and weights.
+         pub fn moeBlockKeep(self: *Self, lw: *const Layer, keep: LayerKeep) !void {
+             const s = self.s;
+@@ -457,6 +488,8 @@ pub fn Pass(comptime Tri: type) type {
+             try self.tri.routerMany(s.mixed, lw.router.ptr, s.router_l, dims, n);
+             if (self.m.layers.len == 1 and self.k.forms.draft_experts < slots - 1) {
+                 try self.tri.topkManyCap(s.router_l, s.picks, s.wts, n, self.k.forms.draft_experts, 0);
++            } else if (self.useThinkCap()) {
++                try self.tri.topkManyCap(s.router_l, s.picks, s.wts, n, slots - 1, s.row_topk);
+             } else {
+                 try self.tri.topkMany(s.router_l, s.picks, s.wts, n);
+             }
+@@ -497,6 +530,11 @@ pub fn Pass(comptime Tri: type) type {
+             try self.upload(s.pos, std.mem.sliceAsBytes(pos));
+             self.lanes_attn = batch_lanes.useAttn(self, n);
+             if (self.lanes_attn) try batch_lanes.stageAttn(self);
++            if (self.useThinkCap()) {
++                const row_k = s.hostTopk(n);
++                self.fillRowTopk(ids, row_k);
++                try self.upload(s.row_topk, std.mem.sliceAsBytes(row_k));
++            }
+             if (!self.prepared) try s.uploaded();
+         }
+ 
+diff --git a/zig/src/families/flashnext/cuda_batch_kernels.zig b/zig/src/families/flashnext/cuda_batch_kernels.zig
+index 952184a2b..2fbec888d 100644
+--- a/zig/src/families/flashnext/cuda_batch_kernels.zig
++++ b/zig/src/families/flashnext/cuda_batch_kernels.zig
+@@ -43,6 +43,7 @@ pub const Forms = struct {
+     fact_rows: usize = 64, // TF_FLASHNEXT_FACT_ROWS (maxInt: never)
+     mx_min_n: usize = 1024, // TF_FLASHNEXT_PROMPT_MX128 (0: the exact kernels in prompt passes too)
+     draft_experts: usize = 10, // TF_FLASHNEXT_DRAFT_EXPERTS (1..10; MTP head passes only)
++    think_experts: usize = 10, // TF_FLASHNEXT_THINK_EXPERTS (1..10; main-model non-prompt <think> rows)
+ 
+     pub fn resolve() Forms {
+         return .{
+@@ -53,6 +54,7 @@ pub const Forms = struct {
+             .fact_rows = @import("cuda_nvfp4_tile.zig").factRows(),
+             .mx_min_n = @import("cuda_prompt_knobs.zig").mx128MinN(),
+             .draft_experts = @import("cuda_mtp.zig").draftExperts() catch 10,
++            .think_experts = @import("cuda_prompt.zig").thinkExperts() catch 10,
+         };
+     }
+ };
+diff --git a/zig/src/families/flashnext/cuda_batch_state.zig b/zig/src/families/flashnext/cuda_batch_state.zig
+index a7801a97a..7dfdd1d55 100644
+--- a/zig/src/families/flashnext/cuda_batch_state.zig
++++ b/zig/src/families/flashnext/cuda_batch_state.zig
+@@ -289,6 +289,7 @@ pub const Scratch = struct {
+     router_l: u64 = 0,
+     picks: u64 = 0,
+     picks_ep: u64 = 0, // the rank's own experts' picks (cuda_moe_native.zig) at --tp
++    row_topk: u64 = 0, // per-row routed expert budget [cap] i32 for phase-aware <think> decode/verify
+     wts: u64 = 0,
+     members: u64 = 0,
+     items: u64 = 0,
+@@ -333,13 +334,14 @@ pub const Scratch = struct {
+         return b.ptr;
+     }
+ 
+-    /// Byte offsets of the staged ids, positions, n-gram rows and their sums in `host`, and its length.
+-    fn hostAt(cap: usize) [6]usize {
++    /// Byte offsets of the staged ids, positions, n-gram rows, sums, lane table and per-row top-k in `host`, and its length.
++    fn hostAt(cap: usize) [7]usize {
+         const pos = std.mem.alignForward(usize, cap * 4, 16);
+         const emb = pos + (cap + 1) * 16;
+         const xs = emb + cap * dims * 2;
+         const tab = std.mem.alignForward(usize, xs + cap * (dims / 32) * 4, 16);
+-        return .{ 0, pos, emb, xs, tab, tab + lanes_bytes };
++        const topk = std.mem.alignForward(usize, tab + lanes_bytes, 16);
++        return .{ 0, pos, emb, xs, tab, topk, topk + cap * 4 };
+     }
+ 
+     /// Waits until the last pass's uploads have read `host` (they are queued behind its kernels), so it may change.
+@@ -374,6 +376,9 @@ pub const Scratch = struct {
+     pub fn hostXs(s: *const Scratch, n: usize) []f32 {
+         return @alignCast(std.mem.bytesAsSlice(f32, s.host.?.bytes[hostAt(s.cap)[3]..][0 .. n * (dims / 32) * 4]));
+     }
++    pub fn hostTopk(s: *const Scratch, n: usize) []i32 {
++        return @alignCast(std.mem.bytesAsSlice(i32, s.host.?.bytes[hostAt(s.cap)[5]..][0 .. n * 4]));
++    }
+ 
+     /// Bytes `alloc(cap)` takes on the device.
+     pub fn bytes(cap: usize, z: Sizes) usize {
+@@ -391,7 +396,7 @@ pub const Scratch = struct {
+         n += cap * q_heads * head_dim * 2 + cap * index_heads * index_dim * 2;
+         n += att_rows * nch * q_heads * (head_dim + 2) * 4 + cap * out_k * 2 * 2 + cap * (out_k / 32) * 4;
+         n += fused_rows * (idw + 2) * 4 + lanes_bytes;
+-        n += cap * (experts_n + 1) * 4 + pairs * 4 * 2 + pairs * 4 + items * 3 * 4 + 8 + pairs * 4 + nblk * (experts_n + 1) * 4 + pairs * 4;
++        n += cap * (experts_n + 1) * 4 + pairs * 4 * 2 + cap * 4 + pairs * 4 + items * 3 * 4 + 8 + pairs * 4 + nblk * (experts_n + 1) * 4 + pairs * 4;
+         n += cap * moe_w * 6 + cap * dims * 4;
+         n += pairs * moe_w * 2 + pairs * dims * 4 + cap * dims * 2;
+         n += cap * dims * 2 + cap * (dims / 32) * 4 + cap * wide * 2 + cap * dims * 2 + 4 * cap * dims * 4;
+@@ -458,6 +463,7 @@ pub const Scratch = struct {
+         s.router_l = try s.add(gpa, d, cap * (experts_n + 1) * 4);
+         s.picks = try s.add(gpa, d, pairs * 4);
+         s.picks_ep = try s.add(gpa, d, pairs * 4);
++        s.row_topk = try s.add(gpa, d, cap * 4);
+         s.wts = try s.add(gpa, d, pairs * 4);
+         s.members = try s.add(gpa, d, pairs * 4);
+         s.items = try s.add(gpa, d, items * 3 * 4);
+@@ -491,7 +497,7 @@ pub const Scratch = struct {
+         s.dummy = try s.add(gpa, d, 4096);
+         try s.bufs.items[s.bufs.items.len - 1].fill8(0, stream.handle);
+         try stream.synchronize();
+-        s.host = try cuda.HostBuffer.alloc(d, hostAt(cap)[5]);
++        s.host = try cuda.HostBuffer.alloc(d, hostAt(cap)[6]);
+         s.staging = .{ .q = .{ .stream = stream, .event = try cuda.Event.init(d, false) } };
+         if (shared.on()) s.side = try shared.Side.init(d); // last: a refused allocation above never makes a stream
+         return s;
+@@ -533,6 +539,8 @@ pub const SeqState = struct {
+     pg: @import("cuda_glue.zig").Pg = .{},
+     /// The format of kc and vc (cuda_kv.zig): bf16 rows, or --kv-cache fp8's codes and scales.
+     kv: @import("cuda_kv.zig").Kv = .bf16,
++    /// Whether the sequence stands inside an open `<think>` block at the start of its rows in this pass.
++    in_think: bool = false,
+ };
+ 
+ pub const scoreStride = sizes.scoreStride;
+diff --git a/zig/src/families/flashnext/cuda_lanes_explain.zig b/zig/src/families/flashnext/cuda_lanes_explain.zig
+index 1df424bfa..e95d8a0b7 100644
+--- a/zig/src/families/flashnext/cuda_lanes_explain.zig
++++ b/zig/src/families/flashnext/cuda_lanes_explain.zig
+@@ -7,7 +7,7 @@ pub fn open(err: anyerror) ?[]const u8 {
+         error.FlashNextRanksNeedModelopt => "--tp 2 splits Flash Next's ModelOpt checkpoints only; serve this MLX checkpoint on one GPU, without --tp",
+         error.FlashNextRanksOnCapturedGlue => "--tp 2 runs Flash Next's own glue, not a captured set: set TENSORFOLD_CUDA_KERNELS=native, or serve on one GPU",
+         error.BadFlashNextKvPages, error.BadFlashNextPageTest, error.FlashNextPagesUnsupported, error.UnsupportedCheckpoint => explain(err),
+-        error.BadDraftExperts, error.UnsupportedLearningFormat, error.TrainingOnCapturedGlue => explain(err),
++        error.BadDraftExperts, error.BadThinkExperts, error.UnsupportedLearningFormat, error.TrainingOnCapturedGlue => explain(err),
+         else => null,
+     };
+ }
+@@ -29,6 +29,7 @@ pub fn explain(err: anyerror) ?[]const u8 {
+         error.Fp8KvUnsupported => "--kv-cache fp8 runs on Flash Next's own glue on one rank: serve it without --tp, --slide or TENSORFOLD_CUDA_KERNELS, or without --kv-cache fp8",
+         error.TrainingOnCapturedGlue => "--slide trains on Flash Next's own glue: serve it without TENSORFOLD_CUDA_KERNELS",
+         error.BadDraftExperts => "TF_FLASHNEXT_DRAFT_EXPERTS takes 1..10 routed experts for the MTP draft head",
++        error.BadThinkExperts => "TF_FLASHNEXT_THINK_EXPERTS takes 1..10 routed experts for <think> decode/verify passes",
+     };
+ }
+ 
+diff --git a/zig/src/families/flashnext/cuda_lanes_load.zig b/zig/src/families/flashnext/cuda_lanes_load.zig
+index 97a160674..b96a34193 100644
+--- a/zig/src/families/flashnext/cuda_lanes_load.zig
++++ b/zig/src/families/flashnext/cuda_lanes_load.zig
+@@ -22,6 +22,7 @@ pub fn open(comptime F: type, gpa: std.mem.Allocator, io: std.Io, ctx: *const cu
+     const chunk = try @import("cuda_chunk.zig").soloRows(try prompt.chunkRows(), o.one_stream and o.tp == 1);
+     _ = try @import("cuda_modelopt_threads.zig").configured(); // TF_FLASHNEXT_LOAD_THREADS, refused before any load
+     _ = try mtp.draftExperts(); // TF_FLASHNEXT_DRAFT_EXPERTS, refused before any load
++    _ = try prompt.thinkExperts(); // TF_FLASHNEXT_THINK_EXPERTS, refused before any load
+     const mode = try config.mode(gpa, io, dir);
+     if (o.tp != 1 and mode != .modelopt) return error.FlashNextRanksNeedModelopt;
+     if (o.tp != 1 and captured != null) return error.FlashNextRanksOnCapturedGlue;
+diff --git a/zig/src/families/flashnext/cuda_lanes_snap.zig b/zig/src/families/flashnext/cuda_lanes_snap.zig
+index 3b60f68a0..a1fe81cb3 100644
+--- a/zig/src/families/flashnext/cuda_lanes_snap.zig
++++ b/zig/src/families/flashnext/cuda_lanes_snap.zig
+@@ -27,6 +27,7 @@ pub fn Snaps(comptime Cuda: type) type {
+             for (s.reuse.marks) |m| if (m > at and m < stop0) {
+                 if (inpass and n < parts.max_marks) {
+                     if (snap.prepare(self.gpa, self.engine.driver, m, historyAt(l.seq.history, ids, at, m), l.seq.heads, l.seq.kv, if (l.draft) |*d| d.kv else null)) |p| {
++                        p.in_think = @import("cuda_prompt.zig").advanceThink(l.seq.in_think, ids[at..m]);
+                         l.prepared[n] = p;
+                         marks[n] = .{ .at = m, .base = p.buf.ptr };
+                         n += 1;
+diff --git a/zig/src/families/flashnext/cuda_mtp_draft.zig b/zig/src/families/flashnext/cuda_mtp_draft.zig
+index ab2a71aca..474a8c9f6 100644
+--- a/zig/src/families/flashnext/cuda_mtp_draft.zig
++++ b/zig/src/families/flashnext/cuda_mtp_draft.zig
+@@ -103,6 +103,7 @@ pub const Draft = struct {
+     pending: u32 = 0,
+     keep: batch.Keep = .{},
+     history: [2]i64 = .{ 0, 0 },
++    in_think: bool = false,
+     unused_history: [2]i64 = .{ 0, 0 },
+     fed0: usize = 0,
+     rows: usize = 0,
+@@ -387,6 +388,7 @@ pub const Draft = struct {
+         d.rows = 0;
+         d.log_first = 0;
+         d.pending = 0;
++        d.in_think = false;
+     }
+ };
+ 
+diff --git a/zig/src/families/flashnext/cuda_mtp_ops.zig b/zig/src/families/flashnext/cuda_mtp_ops.zig
+index 67489eeeb..373d20414 100644
+--- a/zig/src/families/flashnext/cuda_mtp_ops.zig
++++ b/zig/src/families/flashnext/cuda_mtp_ops.zig
+@@ -287,6 +287,7 @@ pub fn Ops(comptime Tri: type) type {
+             d.fed0 = seq.fed;
+             d.rows = n;
+             d.history = seq.history;
++            d.in_think = seq.in_think;
+             @memcpy(d.ids[0..n], ids);
+             if (keeps) try copyAsync(o.stream(), d.saved.ptr + d.layout.tail_at, seq.tail.ptr, ple_tail_n * wide * 2);
+             try o.e.forward(Tri, o.tri, seq, ids, .{ .logits = .all, .logits_out = d.logits.ptr, .keep = if (keeps) &d.keep else null, .streams = d.streams.ptr, .host_logits = @import("cuda_batch_state.zig").verifyHostLogits() });
+@@ -313,6 +314,7 @@ pub fn Ops(comptime Tri: type) type {
+                 d.fed0 = seq.fed;
+                 d.rows = n;
+                 d.history = seq.history;
++                d.in_think = seq.in_think;
+                 @memcpy(d.ids[0..n], ids);
+                 if (keeps) try copyAsync(o.stream(), d.saved.ptr + d.layout.tail_at, seq.tail.ptr, ple_tail_n * wide * 2);
+                 w.* = .{ .seq = seq, .ids = ids, .keep = if (keeps) &d.keep else null, .streams = d.streams.ptr, .logits = d.logits.ptr };
+@@ -394,6 +396,7 @@ pub fn Ops(comptime Tri: type) type {
+             var hist = d.history;
+             for (d.ids[0..keep]) |t| hist = .{ hist[1], t };
+             seq.history = hist;
++            seq.in_think = prompt.advanceThink(d.in_think, d.ids[0..keep]);
+             if (d.log != null) {
+                 // pending rows: the kept rows stay in the log; the conv windows and n-gram tail move on in one launch
+                 try roll.lateRoll(o, seq, d, keep);
+diff --git a/zig/src/families/flashnext/cuda_prompt.zig b/zig/src/families/flashnext/cuda_prompt.zig
+index 0f64844ec..3cafa00e0 100644
+--- a/zig/src/families/flashnext/cuda_prompt.zig
++++ b/zig/src/families/flashnext/cuda_prompt.zig
+@@ -91,6 +91,33 @@ fn made(comptime B: type, gpa: std.mem.Allocator, n: usize, src: anytype) ![]B {
+ pub const vocabulary: usize = vocab;
+ /// Prompt plus reply tokens a sequence can hold: the model's window.
+ pub const max_tokens: usize = weights.window;
++/// Qwen3.8 Flash Next token IDs for `<think>`, `</think>`, and `<|im_end|>`.
++pub const think_open_id: u32 = 248068;
++pub const think_close_id: u32 = 248069;
++pub const im_end_id: u32 = 248046;
++
++/// Advances `<think>` state across `ids`: `<think>` opens, `</think>` or `<|im_end|>` closes.
++pub fn advanceThink(state: bool, ids: []const u32) bool {
++    var cur = state;
++    for (ids) |id| {
++        if (id == think_open_id) {
++            cur = true;
++        } else if (id == think_close_id or id == im_end_id) {
++            cur = false;
++        }
++    }
++    return cur;
++}
++
++/// Routed experts main-model decode/verify rows run while inside `<think>` (TF_FLASHNEXT_THINK_EXPERTS, 1..10; unset: 10).
++pub fn thinkExperts() !usize {
++    const raw = std.c.getenv("TF_FLASHNEXT_THINK_EXPERTS") orelse return slots - 1;
++    const text = std.mem.trim(u8, std.mem.span(raw), " \t\r\n");
++    if (text.len == 0) return slots - 1;
++    const k = std.fmt.parseInt(usize, text, 10) catch return error.BadThinkExperts;
++    if (k < 1 or k > slots - 1) return error.BadThinkExperts;
++    return k;
++}
+ /// A stream's device bytes at a rank's heads (cuda_seq_bytes.zig).
+ const sizes = @import("cuda_seq_bytes.zig");
+ pub const seqBytes = sizes.seqBytes;
+@@ -147,6 +174,7 @@ pub const Engine = struct {
+         // refused before anything loads: a bad TF_FLASHNEXT_CHUNK leaves no module or buffer behind
+         const busy = try chunkRows();
+         const chunk = try chunks.soloRows(busy, false);
++        const think_k = try thinkExperts();
+         const e = try gpa.create(Engine);
+         errdefer gpa.destroy(e);
+         e.gpa = gpa;
+@@ -218,6 +246,7 @@ pub const Engine = struct {
+         e.ngram = try ple.Ngram.init(gpa, io, e.model_dir);
+         errdefer e.ngram.deinit();
+         e.batch_k = try batch.Kernels.load(driver);
++        if (rank == 0 and think_k < slots - 1) std.log.info("flashnext: <think> decode/verify experts restricted to top-{d} (+1 shared)", .{think_k});
+         e.batch_s = null;
+         e.scores = null;
+         e.chunk = chunk;
+@@ -342,6 +371,7 @@ pub const Engine = struct {
+         s.fed = 0;
+         s.cap = cap;
+         s.untaught = false;
++        s.in_think = false;
+     }
+ 
+     /// Run `ids` on from `seq.fed` and leave the next token's scores in `seq.logits`.
+@@ -416,7 +446,9 @@ pub const Engine = struct {
+             e.ngram.warmAhead(ids, at + n, @min(ids.len, at + n + s.cap));
+             p.hooks.logits = if (last) hooks.logits else .none;
+             p.hooks.streams = if (hooks.streams != 0) hooks.streams + at * wide * 2 else 0;
++            p.seq.in_think = seq.in_think;
+             try p.chunk(ids[at..][0..n], seq.fed + at, if (last and hooks.logits != .none and hooks.host_logits) seq.logits else null);
++            seq.in_think = advanceThink(seq.in_think, ids[at..][0..n]);
+             at += n;
+         }
+         if (hooks.logits == .none) try e.complete();
+@@ -473,6 +505,7 @@ pub const Engine = struct {
+         for (seqs, 0..) |q, r| {
+             try cuda.memory.download(d, out + r * vocab * 2, std.mem.sliceAsBytes(q.logits)[0 .. vocab * 2]);
+             q.fed += 1;
++            q.in_think = advanceThink(q.in_think, ids[r..][0..1]);
+         }
+     }
+ };
+@@ -501,12 +534,14 @@ pub const Seq = struct {
+     cap: usize,
+     /// The model as shipped: no learned neuron acts on its rows (a lesson writer's and its judge's reads).
+     untaught: bool = false,
++    /// Whether the sequence currently stands inside an open `<think>` block (`248068` seen without `248069` or `248046`).
++    in_think: bool = false,
+     /// The format of kc and vc (the engine's --kv-cache).
+     kv: kv_format.Kv = .bf16,
+ 
+     /// The caches a batched pass reads and leaves; `scores` the engine's block scores (Engine.reserveScores).
+     pub fn view(s: *Seq, scores: u64) batch.SeqState {
+-        return .{ .gen = s.gen, .media = if (s.media) |*m| m.view() else null, .conv = s.conv, .state = s.state, .kc = s.kc, .vc = s.vc, .ikc = s.ikc, .pooled = s.pooled, .tail = s.tail, .history = &s.history, .cap = s.cap, .scores = scores, .pg = s.pg(), .kv = s.kv };
++        return .{ .gen = s.gen, .media = if (s.media) |*m| m.view() else null, .conv = s.conv, .state = s.state, .kc = s.kc, .vc = s.vc, .ikc = s.ikc, .pooled = s.pooled, .tail = s.tail, .history = &s.history, .cap = s.cap, .scores = scores, .pg = s.pg(), .kv = s.kv, .in_think = s.in_think };
+     }
+ 
+     /// The attention kernels' page argument (zero: contiguous caches).
+@@ -586,6 +621,14 @@ test "a failed fill frees the buffer it was filling and every one before it" {
+ pub const parseChunk = chunks.parseChunk;
+ pub const chunkRows = chunks.chunkRows;
+ 
++test "advanceThink opens on <think> and closes on </think> or <|im_end|>" {
++    try std.testing.expect(advanceThink(false, &.{ 100, think_open_id, 198 }));
++    try std.testing.expect(!advanceThink(false, &.{ think_open_id, 198, think_close_id, 198 }));
++    try std.testing.expect(!advanceThink(false, &.{ think_open_id, 42, im_end_id, 198 }));
++    try std.testing.expect(advanceThink(false, &.{ think_open_id, 42, im_end_id, think_open_id, 198 }));
++    try std.testing.expect(!advanceThink(true, &.{ 11, think_close_id, 22 }));
++}
++
+ test {
+     _ = @import("cuda_sequence_completion_test.zig");
+     _ = chunks;
+diff --git a/zig/src/families/flashnext/cuda_prompt_windows.zig b/zig/src/families/flashnext/cuda_prompt_windows.zig
+index 601bfbd45..5175ef6d1 100644
+--- a/zig/src/families/flashnext/cuda_prompt_windows.zig
++++ b/zig/src/families/flashnext/cuda_prompt_windows.zig
+@@ -17,6 +17,7 @@ pub fn forwardGraph(e: *Engine, comptime Tri: type, p: *batch.Pass(Tri), seq: *S
+     try window_graph.stageWindow(p, ids, seq.fed);
+     try e.graphs.window.run(e.gpa, e.stream.*, key, window_graph.Chunk(batch.Pass(Tri)){ .p = p, .ids = ids, .pos0 = seq.fed });
+     seq.fed += ids.len;
++    seq.in_think = prompt.advanceThink(seq.in_think, ids);
+     return true;
+ }
+ 
+@@ -86,5 +87,6 @@ pub fn windows(e: *Engine, comptime Tri: type, tri: Tri, wins: []const Window, o
+         at += w.ids.len;
+         if (host) try cuda.memory.download(d, out + (at - 1) * vocab * 2, std.mem.sliceAsBytes(w.seq.logits)[0 .. vocab * 2]);
+         w.seq.fed += w.ids.len;
++        w.seq.in_think = prompt.advanceThink(w.seq.in_think, w.ids);
+     }
+ }
+diff --git a/zig/src/families/flashnext/cuda_round_graph.zig b/zig/src/families/flashnext/cuda_round_graph.zig
+index 16977d983..04b519e36 100644
+--- a/zig/src/families/flashnext/cuda_round_graph.zig
++++ b/zig/src/families/flashnext/cuda_round_graph.zig
+@@ -53,6 +53,7 @@ pub const Cache = struct {
+             positions[i * 4] = @intCast(lane.pos);
+             try pass.m.ngram.rows(lane.seq.history[0..], ids[i..][0..1], s.hostEmb(ids.len)[i * dims ..][0..dims], s.hostXs(ids.len)[i * (dims / 32) ..][0 .. dims / 32]);
+         }
++        if (pass.useThinkCap()) pass.fillRowTopk(ids, s.hostTopk(ids.len));
+     }
+ 
+     pub fn run(c: *Cache, key: Key, pass: anytype, ids: []const u32) !void {
+diff --git a/zig/src/families/flashnext/cuda_snap.zig b/zig/src/families/flashnext/cuda_snap.zig
+index d236f002f..bffbae74f 100644
+--- a/zig/src/families/flashnext/cuda_snap.zig
++++ b/zig/src/families/flashnext/cuda_snap.zig
+@@ -49,6 +49,7 @@ pub const Snap = struct {
+     buf: cuda.DeviceBuffer,
+     at: usize,
+     history: [2]i64,
++    in_think: bool = false,
+     head: bool,
+     /// The model's heads its pieces hold (the saved sequence's): a sequence of other heads cannot take it.
+     heads: Heads = .full,
+@@ -170,7 +171,7 @@ pub fn save(gpa: std.mem.Allocator, driver: *const cuda.Driver, stream: cuda.Str
+     const snap = try gpa.create(Snap);
+     errdefer gpa.destroy(snap);
+     const head_kv: ?Kv = if (d) |h| h.kv else null;
+-    snap.* = .{ .buf = try cuda.DeviceBuffer.alloc(driver, bytesKv(at, seq.heads, seq.kv, head_kv)), .at = at, .history = seq.history, .head = d != null, .heads = seq.heads, .kv = seq.kv, .head_kv = head_kv orelse .bf16 };
++    snap.* = .{ .buf = try cuda.DeviceBuffer.alloc(driver, bytesKv(at, seq.heads, seq.kv, head_kv)), .at = at, .history = seq.history, .in_think = seq.in_think, .head = d != null, .heads = seq.heads, .kv = seq.kv, .head_kv = head_kv orelse .bf16 };
+     errdefer snap.buf.free();
+     errdefer cuda.completion.drain(driver, stream, "a failed snapshot save did not drain");
+     try move(stream, seq, d, snap.buf.ptr, at, .save);
+@@ -204,6 +205,7 @@ pub fn restore(stream: cuda.Stream, seq: *prompt.Seq, d: ?*Draft, snap: *const S
+     try move(stream, seq, d, snap.buf.ptr, snap.at, .restore);
+     try stream.synchronize();
+     seq.history = snap.history;
++    seq.in_think = snap.in_think;
+     seq.fed = snap.at;
+     if (d) |h| {
+         h.reset();

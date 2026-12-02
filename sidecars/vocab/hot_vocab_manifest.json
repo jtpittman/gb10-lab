@@ -1,0 +1,41 @@
+{
+  "default_vocab_count": 79591,
+  "corpus_files_total": 4166,
+  "train_tokens": 9237279,
+  "heldout_tokens": 4571369,
+  "default_79k_heldout_coverage_pct": 99.5084,
+  "variants": {
+    "16k": {
+      "count": 16384,
+      "file": "hot_vocab_16k.txt",
+      "affine4_mb": 26.21,
+      "bf16_mb": 83.89,
+      "heldout_per_token_coverage_pct": 98.7401,
+      "est_6tok_chain_survival_pct": 92.67
+    },
+    "24k": {
+      "count": 24576,
+      "file": "hot_vocab_24k.txt",
+      "affine4_mb": 39.32,
+      "bf16_mb": 125.83,
+      "heldout_per_token_coverage_pct": 99.2138,
+      "est_6tok_chain_survival_pct": 95.37
+    },
+    "32k": {
+      "count": 32768,
+      "file": "hot_vocab_32k.txt",
+      "affine4_mb": 52.43,
+      "bf16_mb": 167.77,
+      "heldout_per_token_coverage_pct": 99.3792,
+      "est_6tok_chain_survival_pct": 96.33
+    },
+    "48k": {
+      "count": 49152,
+      "file": "hot_vocab_48k.txt",
+      "affine4_mb": 78.64,
+      "bf16_mb": 251.66,
+      "heldout_per_token_coverage_pct": 99.4445,
+      "est_6tok_chain_survival_pct": 96.71
+    }
+  }
+}
