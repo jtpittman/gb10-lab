@@ -64,9 +64,9 @@ All of the engine changes below verified bit-identical (`15/15` greedy token SHA
 
 ### Single-pass `/v1` evaluation (`bench/eval.py`)
 
-85 tasks across `MathArena` (`HMMT Nov 2026`, `Sep/Oct 2026 arXiv`, parameter-mutated 2026 Olympiad problems), `2025 LiveCodeBench-Hard` + `BigCodeBench-Hard`, and 17 offline `Cybench` CTF challenges (`--tier fast` is a 54-task subset):
+85 tasks across `MathArena` (32 STEM: `HMMT Nov 2026`, parameter-mutated 2026 Olympiad problems, `Sep/Oct 2026 arXiv`), `2025 LiveCodeBench-Hard` + `BigCodeBench-Hard` (36 code), and 17 offline `Cybench` CTF challenges (`--tier fast` is a 54-task subset: 22 STEM, 20 Code, 12 CTF). `54-task fast` and `85-task full` report the unweighted 3-axis macro-average `(STEM + Code + CTF) / 3`, run with `--workers 8 --max-inflight 6` and `--temperature 0.6`. `Solo tok/s` below is `<think>` solo decode; all rows except `unpatched v1.2.7` ran on the `0007/0010/0011` patched build.
 
-| Configuration (`BF16` KV, `reasoning_effort=medium`, single-pass) | 54-task fast | 85-task full | Tasks/hr | Solo tok/s | 2026 STEM | Hard Code | Cybench CTF |
+| Configuration (`BF16` KV, `reasoning_effort=medium`, single-pass) | 54-task fast | 85-task full | Tasks/hr | Solo `<think>` tok/s | 2026 STEM | Hard Code | Cybench CTF |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `alpha = 0.5` QSA blend + `0007/0010/0011` patches | 67.7% | 45.1% | 65.2 | 77.6 | 68.2% (40.6% full) | 60.0% (41.7% full) | 75.0% (52.9% full) |
 | `alpha = 0.5` QSA blend (unpatched `v1.2.7`) | 67.7% | 45.1% | 63.7 | 74.7 | 68.2% (40.6% full) | 60.0% (41.7% full) | 75.0% (52.9% full) |
@@ -94,6 +94,8 @@ python3 sidecars/build_qsa_blend_sidecar.py \
 
 ### Run TensorFold (`BF16` KV + `0007/0010/0011` flags)
 
+First build the patched `v1.2.7` image (`tensorfold-qwen38:v1.2.7-split-head` by default, or override `TF_IMAGE`) by applying [`patches/tensorfold-v1.2.7/`](patches/tensorfold-v1.2.7/README.md) on top of MiaAI-Lab's `0001`–`0005` recipe.
+
 ```bash
 # Print Docker command without launching:
 bash serving/run-tensorfold.sh ablit-a05-bf16 --dry-run
@@ -102,17 +104,27 @@ bash serving/run-tensorfold.sh ablit-a05-bf16 --dry-run
 bash serving/run-tensorfold.sh ablit-a05-bf16
 ```
 
-For hot-swapping TensorFold and `llama.cpp` GGUF profiles behind `llama-swap`, see [`serving/llama-swap/`](serving/llama-swap/). For running two smaller models concurrently under NVIDIA CUDA MPS, see [`serving/mps-dual.sh`](serving/mps-dual.sh).
+For hot-swapping TensorFold and `llama.cpp` GGUF profiles behind `llama-swap`, see [`serving/llama-swap/`](serving/llama-swap/README.md). For running two smaller models concurrently under NVIDIA CUDA MPS, see [`serving/mps-dual.sh`](serving/mps-dual.sh).
 
-### Run `speed-gate` and unit tests
+### Run `speed-gate`, single-pass `suite`, and unit tests
 
 ```bash
 # Offline unit tests:
 pytest -q
 
-# Greedy SHA-256 parity + prefill/decode check against a running endpoint:
-python3 bench/eval.py speed-gate --base-url http://127.0.0.1:8080/v1 --tag baseline --out runs/sg.json
+# Greedy 15-prompt SHA-256 parity + prefill/decode check against a running endpoint:
+python3 bench/eval.py speed-gate --base-url http://127.0.0.1:8080/v1 --tag baseline --out runs/sg-base.json
+python3 bench/eval.py speed-gate --base-url http://127.0.0.1:8080/v1 --baseline runs/sg-base.json --tag patched --out runs/sg-patched.json
+
+# Populate the offline task manifest once (requires `datasets` and an optional local Cybench clone):
+# git clone https://github.com/andyzorigin/cybench ~/.cache/gb10-lab/cybench
+HF_HUB_OFFLINE=0 python3 bench/eval.py build-manifest --rebuild
+
+# Run the 54-task fast suite (or --tier full for all 85 tasks):
+python3 bench/eval.py suite --tier fast --base-url http://127.0.0.1:8080/v1 --tag ablit-a05 --out runs/ablit-a05-fast.json
 ```
+
+> **Note:** `bench/eval.py suite` executes model-generated Python solutions (`code_hard`) and shell tool commands (`ctf_cybench`) locally inside temporary directories. Run it inside an isolated container or VM if evaluating untrusted models.
 
 ## Layout
 

@@ -10,8 +10,7 @@ Computes for each of the 12 sparse QSA layers (`L3, 7, 11, ..., 47`):
 
 Requantizes `W_blend` to exact OCP MXFP8 (`float8_e4m3fn` codes + `uint8` UE8M0 block-32 scales,
 selecting the MSE-optimal E8M0 exponent per 32-element block), writes the ~186 MB `.safetensors`
-sidecar, and invokes `ablit_view.py` logic to create a zero-copy symlinked checkpoint folder
-compatible with `tensorfold-native serve`.
+sidecar, and builds a zero-copy symlinked checkpoint folder compatible with `tensorfold-native serve`.
 """
 
 from __future__ import annotations

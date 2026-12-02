@@ -83,6 +83,46 @@ def test_compare_reports_paired_wlt() -> None:
     cmp_res = fsb.compare_reports(rep_a, rep_b)
     assert cmp_res["axes"]["stem_postcutoff"]["w_l_t_for_b"] == "1-0-1"
     assert cmp_res["axes"]["code_hard"]["w_l_t_for_b"] == "1-0-1"
+    assert cmp_res["composite"]["mean_a"] == 0.25
+    assert cmp_res["composite"]["mean_b"] == 0.75
+    assert cmp_res["composite"]["delta_b_minus_a"] == 0.5
+
+
+def test_compare_speed_gate_shas_checks_all_15_prompts() -> None:
+    def _mk_report(override_c8_idx: int | None = None) -> dict:
+        c8 = [f"c8_{i}" for i in range(8)]
+        if override_c8_idx is not None:
+            c8[override_c8_idx] = "DIFF"
+        return {
+            "solo_greedy": [
+                {"id": "g1_fenwick", "token_sha256": "s1"},
+                {"id": "g2_dijkstra", "token_sha256": "s2"},
+            ],
+            "cold_prefill": {"token_sha256": "cp0"},
+            "c4_think": {"token_shas": [f"c4_{i}" for i in range(4)]},
+            "c8_think": {"token_shas": c8},
+        }
+
+    ok = fsb.compare_speed_gate_shas(_mk_report(), _mk_report())
+    assert ok == {"matched": 15, "total": 15, "all_match": True, "mismatches": []}
+
+    diff = fsb.compare_speed_gate_shas(_mk_report(), _mk_report(override_c8_idx=5))
+    assert diff == {"matched": 14, "total": 15, "all_match": False, "mismatches": ["c8_think:5"]}
+
+
+def test_render_scoreboard_md_includes_tasks_per_hour() -> None:
+    rep = {
+        "tag": "cfg-a",
+        "model": "qwen3.8",
+        "axes": {
+            "stem_postcutoff": {"score": 0.68, "n_tasks": 22, "telemetry": {"suite_wall_s": 600.0}},
+            "code_hard": {"score": 0.60, "n_tasks": 20, "telemetry": {"suite_wall_s": 600.0}},
+            "ctf_cybench": {"score": 0.75, "n_tasks": 12, "telemetry": {"suite_wall_s": 600.0}},
+        },
+    }
+    md = fsb.render_scoreboard_md([rep])
+    assert "| Tasks/hr |" in md
+    assert "| 108.0 |" in md
 
 
 def test_end_to_end_axis_runners_with_mock_client(tmp_path: pathlib.Path) -> None:
@@ -197,6 +237,8 @@ def test_end_to_end_axis_runners_with_mock_client(tmp_path: pathlib.Path) -> Non
         max_turns=4,
     )
     assert ctf["score"] == 1.0
+    assert ctf["rows"][0]["turns_used"] == 1
+    assert "elapsed_s" in ctf["rows"][0]["telemetry"]
 
 
 def test_filter_manifest_for_fast_tier() -> None:

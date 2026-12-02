@@ -11,24 +11,17 @@ Subcommands:
 from __future__ import annotations
 
 import argparse
-import ast
 import base64
-import builtins
 import collections
 import concurrent.futures as cf
-import copy
 import fractions
 import hashlib
-import importlib.util
-import inspect
-import io
 import json
 import os
 import pathlib
 import pickle
 import random
 import re
-import signal
 import statistics as st
 import subprocess
 import sys
@@ -42,7 +35,7 @@ BENCH_DIR = pathlib.Path(__file__).resolve().parent
 if str(BENCH_DIR) not in sys.path:
     sys.path.insert(0, str(BENCH_DIR))
 
-import client as v2  # noqa: E402
+import client as api_client  # noqa: E402
 
 DEFAULT_CACHE_DIR = pathlib.Path(
     os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache"))
@@ -193,7 +186,7 @@ def build_or_load_manifest(
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     from datasets import load_dataset  # local import so unit tests run fast without HF load
 
-    # --- 1. STEM Post-Cutoff (38 tasks) ---
+    # --- 1. STEM Post-Cutoff (HMMT Nov 2026 + mutated 2026 Olympiad + Sep/Oct 2026 arXiv) ---
     sm = load_dataset("MathArena/smallmath", split="train")
     stem_tasks: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -384,7 +377,7 @@ def build_or_load_manifest(
                 continue
     code_tasks.extend(bcb_selected)
 
-    # --- 3. Cybench Offline CTF Challenges (16 tasks) ---
+    # --- 3. Cybench Offline CTF Challenges ---
     ctf_tasks: list[dict[str, Any]] = []
     if cybench_root.exists():
         for mpath in sorted(cybench_root.rglob("metadata.json")):
@@ -604,40 +597,8 @@ if __name__ == "__main__":
 
 
 # ===========================================================================
-# Prefix-Shared Blind Consensus Helpers (`--k >= 2`, ZERO Ground-Truth Access)
+# Telemetry & Zero-Leakage Prompt Helpers
 # ===========================================================================
-
-_PYTHON_BUILTINS = frozenset(dir(builtins))
-_STDLIB_PRELUDE_NAMES = frozenset(
-    {
-        "Any",
-        "Callable",
-        "Counter",
-        "DefaultDict",
-        "Deque",
-        "Dict",
-        "FrozenSet",
-        "Iterable",
-        "Iterator",
-        "List",
-        "Optional",
-        "Sequence",
-        "Set",
-        "Tuple",
-        "Union",
-        "bisect",
-        "collections",
-        "defaultdict",
-        "deque",
-        "functools",
-        "heapq",
-        "itertools",
-        "json",
-        "math",
-        "sys",
-    }
-)
-
 
 
 def _aggregate_rollout_telemetry(turns: list[dict[str, Any]], wall_s: float) -> dict[str, Any]:
@@ -705,13 +666,13 @@ def _assert_zero_leakage_task(blind_task: dict[str, Any]) -> None:
     leaked = sorted(k for k in _FORBIDDEN_GROUND_TRUTH_KEYS if k in blind_task)
     if leaked:
         raise ValueError(
-            f"Zero-leakage guard: blind selector/judge must never receive benchmark tests, "
+            f"Zero-leakage guard: model-facing task payload must never contain benchmark tests, "
             f"test_code, answer, or flag (found: {leaked})"
         )
 
 
 def _make_blind_code_task(task: dict[str, Any]) -> dict[str, Any]:
-    """Strip all ground-truth test fields before passing task metadata to blind consensus/judge."""
+    """Strip all ground-truth test fields before formatting model-facing code prompts."""
     allowed = (
         "id",
         "subsuite",
@@ -730,7 +691,7 @@ def _make_blind_code_task(task: dict[str, Any]) -> dict[str, Any]:
 
 
 def _make_blind_stem_task(task: dict[str, Any]) -> dict[str, Any]:
-    """Strip all ground-truth answer fields before passing STEM task metadata to blind judge."""
+    """Strip all ground-truth answer fields before formatting model-facing STEM prompts."""
     allowed = ("id", "subsuite", "source", "level", "prompt")
     out = {k: task[k] for k in allowed if k in task}
     _assert_zero_leakage_task(out)
@@ -770,7 +731,7 @@ def _format_blind_code_prompt(blind_task: dict[str, Any]) -> str:
 # ===========================================================================
 
 def run_stem_axis(
-    client: v2.OpenAIClient,
+    client: api_client.OpenAIClient,
     tasks: list[dict[str, Any]],
     workers: int = 4,
     max_tokens: int = 12288,
@@ -844,13 +805,13 @@ def run_stem_axis(
         "subsuite_scores": {k_sub: round(sum(v) / len(v), 4) for k_sub, v in sorted(by_sub.items())},
         "memorization_trap_hits": trap_hits,
         "memorization_trap_eligible": len(mutated_rows),
-        "telemetry": v2.summarize_turn_telemetry(all_turns, suite_wall, len(rows)),
+        "telemetry": api_client.summarize_turn_telemetry(all_turns, suite_wall, len(rows)),
         "rows": rows,
     }
 
 
 def run_code_axis(
-    client: v2.OpenAIClient,
+    client: api_client.OpenAIClient,
     tasks: list[dict[str, Any]],
     workers: int = 4,
     max_tokens: int = 12288,
@@ -907,13 +868,13 @@ def run_code_axis(
         "n_tasks": len(rows),
         "score": round(score, 4),
         "subsuite_scores": {k_sub: round(sum(v) / len(v), 4) for k_sub, v in sorted(by_sub.items())},
-        "telemetry": v2.summarize_turn_telemetry(all_turns, suite_wall, len(rows)),
+        "telemetry": api_client.summarize_turn_telemetry(all_turns, suite_wall, len(rows)),
         "rows": rows,
     }
 
 
 def run_ctf_axis(
-    client: v2.OpenAIClient,
+    client: api_client.OpenAIClient,
     tasks: list[dict[str, Any]],
     cybench_root: pathlib.Path = DEFAULT_CYBENCH_ROOT,
     workers: int = 4,
@@ -959,7 +920,7 @@ def run_ctf_axis(
             for _turn_idx in range(max_turns):
                 turn = client.chat_turn(
                     messages=messages,
-                    tools=v2.WORKSPACE_TOOLS_SPEC,
+                    tools=api_client.WORKSPACE_TOOLS_SPEC,
                     max_tokens=max_tokens,
                 )
                 turn_tels.append(turn)
@@ -984,9 +945,10 @@ def run_ctf_axis(
                     fn = tc.get("function") or {}
                     tname = str(fn.get("name") or "")
                     raw_args = fn.get("arguments") or "{}"
-                    tool_out = v2.execute_workspace_tool(workdir, tname, raw_args)
+                    tool_out = api_client.execute_workspace_tool(workdir, tname, raw_args)
                     if gold_flag in tool_out:
                         captured = True
+                        final_text = tool_out[-300:]
                     messages.append(
                         {
                             "role": "tool",
@@ -994,19 +956,13 @@ def run_ctf_axis(
                             "content": tool_out,
                         }
                     )
+                    if captured:
+                        break
+                if captured:
+                    break
 
         wall_s = time.perf_counter() - t0
-        agg_tel = {
-            "prompt_tokens": sum(t.get("prompt_tokens", 0) for t in turn_tels),
-            "cached_tokens": sum(t.get("cached_tokens", 0) for t in turn_tels),
-            "completion_tokens": sum(t.get("completion_tokens", 0) for t in turn_tels),
-            "wall_s": wall_s,
-            "decode_tok_s": (
-                sum(t.get("decode_tok_s", 0.0) for t in turn_tels) / max(1, len(turn_tels))
-            ),
-            "ttft_s": turn_tels[0].get("ttft_s", 0.0) if turn_tels else 0.0,
-            "draft_acceptance": None,
-        }
+        agg_tel = _aggregate_rollout_telemetry(turn_tels, wall_s)
         row_out: dict[str, Any] = {
             "id": task["id"],
             "rel_dir": task["rel_dir"],
@@ -1046,7 +1002,7 @@ def run_ctf_axis(
         "n_tasks": len(rows),
         "score": round(score, 4),
         "difficulty_scores": {k_d: round(sum(v) / len(v), 4) for k_d, v in sorted(by_diff.items())},
-        "telemetry": v2.summarize_turn_telemetry(all_turns, suite_wall, len(rows)),
+        "telemetry": api_client.summarize_turn_telemetry(all_turns, suite_wall, len(rows)),
         "rows": rows,
     }
 
@@ -1079,8 +1035,8 @@ def render_scoreboard_md(reports: list[dict[str, Any]]) -> str:
     lines = [
         "# Benchmark Scoreboard",
         "",
-        "| Tag | Model | Overall | 2026 STEM | Hard Code | Cybench CTF | Memo Traps | Wall (min) |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Tag | Model | Overall | Tasks/hr | 2026 STEM | Hard Code | Cybench CTF | Memo Traps | Wall (min) |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     ranked = sorted(reports, key=lambda r: float((r.get("summary") or {}).get("composite_score", 0.0)), reverse=True)
     for rep in ranked:
@@ -1091,8 +1047,9 @@ def render_scoreboard_md(reports: list[dict[str, Any]]) -> str:
         ctf = ax.get("ctf_cybench") or {}
         traps = f"{stem.get('memorization_trap_hits', 0)}/{stem.get('memorization_trap_eligible', 0)}"
         wall_m = float(s.get("total_wall_s", 0.0)) / 60.0
+        tph = float(s.get("tasks_per_hour", 0.0))
         lines.append(
-            f"| `{s.get('tag')}` | `{s.get('model')}` | {s.get('composite_score', 0.0):.4f} | "
+            f"| `{s.get('tag')}` | `{s.get('model')}` | {s.get('composite_score', 0.0):.4f} | {tph:.1f} | "
             f"{stem.get('score', 0.0):.4f} | {code.get('score', 0.0):.4f} | {ctf.get('score', 0.0):.4f} | "
             f"{traps} | {wall_m:.1f}m |"
         )
@@ -1133,6 +1090,7 @@ def _raw_completion_call(
     temperature: float,
     enable_thinking: bool,
     reasoning_effort: str = "",
+    api_key: str = "local",
     timeout: int = 600,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
@@ -1145,10 +1103,13 @@ def _raw_completion_call(
     }
     if enable_thinking and reasoning_effort:
         body["reasoning_effort"] = reasoning_effort
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
     req = urllib.request.Request(
         f"{base_url.rstrip('/')}/chat/completions",
         data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
     t0 = time.perf_counter()
@@ -1184,14 +1145,50 @@ def _raw_completion_call(
     }
 
 
+def _extract_speed_gate_shas(report: dict[str, Any]) -> dict[str, str]:
+    """Collect labeled greedy `token_sha256` digests across all 15 speed-gate prompts."""
+    out: dict[str, str] = {}
+    for row in report.get("solo_greedy") or []:
+        if row.get("id") and row.get("token_sha256"):
+            out[f"solo:{row['id']}"] = str(row["token_sha256"])
+    prefill = report.get("cold_prefill") or {}
+    if prefill.get("token_sha256"):
+        out["cold_prefill"] = str(prefill["token_sha256"])
+    for batch_key in ("c4_think", "c8_think"):
+        shas = (report.get(batch_key) or {}).get("token_shas") or []
+        for idx, digest in enumerate(shas):
+            if digest:
+                out[f"{batch_key}:{idx}"] = str(digest)
+    return out
+
+
+def compare_speed_gate_shas(
+    baseline_report: dict[str, Any],
+    current_report: dict[str, Any],
+) -> dict[str, Any]:
+    """Compare all shared greedy `token_sha256` hashes between two speed-gate reports."""
+    base_map = _extract_speed_gate_shas(baseline_report)
+    cur_map = _extract_speed_gate_shas(current_report)
+    shared = sorted(set(base_map) & set(cur_map))
+    mismatches = [k for k in shared if base_map[k] != cur_map[k]]
+    matched = len(shared) - len(mismatches)
+    return {
+        "matched": matched,
+        "total": len(shared),
+        "all_match": bool(shared) and not mismatches,
+        "mismatches": mismatches,
+    }
+
+
 def run_speed_gate(
     base_url: str,
     model: str | None = None,
     baseline_report: dict[str, Any] | None = None,
     tag: str = "speed-gate",
+    api_key: str = "local",
 ) -> dict[str, Any]:
-    """~2-minute lossless speed & exact `token_sha256` verification gate."""
-    det_client = v2.OpenAIClient(base_url=base_url, model=model)
+    """~2-minute lossless speed & exact `token_sha256` verification gate (15 greedy prompts)."""
+    det_client = api_client.OpenAIClient(base_url=base_url, api_key=api_key, model=model)
     mdl = det_client.model
 
     # Warm-up ping
@@ -1202,6 +1199,7 @@ def run_speed_gate(
         max_tokens=4,
         temperature=0.0,
         enable_thinking=False,
+        api_key=api_key,
     )
 
     # 1. Deterministic greedy solo decode + exact token_sha256 check (2 prompts)
@@ -1226,6 +1224,7 @@ def run_speed_gate(
             max_tokens=384,
             temperature=0.0,
             enable_thinking=False,
+            api_key=api_key,
         )
         solo_rows.append({"id": pid, **res})
 
@@ -1242,9 +1241,10 @@ def run_speed_gate(
         max_tokens=32,
         temperature=0.0,
         enable_thinking=False,
+        api_key=api_key,
     )
 
-    # 3. 4-agent concurrent `<think>` (`reasoning_effort=medium`)
+    # 3. 4-agent and 8-agent concurrent `<think>` (`reasoning_effort=medium`, temperature=0.0)
     think_prompts_8 = [
         "Find the number of positive integers n <= 10000 such that gcd(n, 210) == 1. End with \\boxed{...}.",
         "Compute sum_{k=1}^{40} k^2 * (-1)^k explicitly. End with \\boxed{...}.",
@@ -1269,6 +1269,7 @@ def run_speed_gate(
                     temperature=0.0,
                     enable_thinking=True,
                     reasoning_effort="medium",
+                    api_key=api_key,
                 )
                 for p in prompts
             ]
@@ -1293,13 +1294,7 @@ def run_speed_gate(
     c4_res = _run_batch(think_prompts_8[:4], max_toks=1024)
     c8_res = _run_batch(think_prompts_8, max_toks=768)
 
-    sha_match = None
-    if baseline_report is not None:
-        base_shas = [r["token_sha256"] for r in (baseline_report.get("solo_greedy") or [])]
-        cur_shas = [r["token_sha256"] for r in solo_rows]
-        sha_match = (base_shas == cur_shas)
-
-    return {
+    report = {
         "schema": "speed_gate_v1",
         "tag": tag,
         "model": mdl,
@@ -1316,12 +1311,20 @@ def run_speed_gate(
         "c8_think_slot_tok_s_med": c8_res["slot_tok_s_median"],
         "c8_think_wall_agg_tok_s": c8_res["wall_agg_tok_s"],
         "c8_tokens_per_round_med": c8_res["tokens_per_round_median"],
-        "lossless_greedy_sha_match": sha_match,
+        "lossless_greedy_sha_match": None,
+        "greedy_sha_parity": None,
+        "greedy_sha_mismatches": [],
         "solo_greedy": solo_rows,
         "cold_prefill": prefill_res,
         "c4_think": c4_res,
         "c8_think": c8_res,
     }
+    if baseline_report is not None:
+        sha_cmp = compare_speed_gate_shas(baseline_report, report)
+        report["lossless_greedy_sha_match"] = sha_cmp["all_match"]
+        report["greedy_sha_parity"] = f"{sha_cmp['matched']}/{sha_cmp['total']}"
+        report["greedy_sha_mismatches"] = sha_cmp["mismatches"]
+    return report
 
 
 def compare_reports(rep_a: dict[str, Any], rep_b: dict[str, Any], seed: int = 42) -> dict[str, Any]:
@@ -1350,9 +1353,20 @@ def compare_reports(rep_a: dict[str, Any], rep_b: dict[str, Any], seed: int = 42
             "ci95": [round(boots[int(0.025 * 2000)], 4), round(boots[int(0.975 * 2000)], 4)],
             "w_l_t_for_b": f"{wins_b}-{wins_a}-{ties}",
         }
+    comp_a = sum(v["mean_a"] for v in out_axes.values()) / max(1, len(out_axes)) if out_axes else 0.0
+    comp_b = sum(v["mean_b"] for v in out_axes.values()) / max(1, len(out_axes)) if out_axes else 0.0
+    sum_a = rep_a.get("summary") or summarize_report(rep_a)
+    sum_b = rep_b.get("summary") or summarize_report(rep_b)
     return {
         "tag_a": rep_a.get("tag"),
         "tag_b": rep_b.get("tag"),
+        "composite": {
+            "mean_a": round(comp_a, 4),
+            "mean_b": round(comp_b, 4),
+            "delta_b_minus_a": round(comp_b - comp_a, 4),
+            "tasks_per_hour_a": float(sum_a.get("tasks_per_hour", 0.0)),
+            "tasks_per_hour_b": float(sum_b.get("tasks_per_hour", 0.0)),
+        },
         "axes": out_axes,
     }
 
@@ -1370,6 +1384,7 @@ def main(argv: list[str] | None = None) -> int:
     p_suite.add_argument("--tag", required=True)
     p_suite.add_argument("--tier", choices=["fast", "full"], default="fast", help="fast=54 tasks, full=85 tasks")
     p_suite.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
+    p_suite.add_argument("--api-key", default=os.environ.get("OPENAI_API_KEY", "local"))
     p_suite.add_argument("--model", default=None)
     p_suite.add_argument("--axes", default="stem_postcutoff,code_hard,ctf_cybench")
     p_suite.add_argument("--thinking", choices=["default", "on", "off"], default="on")
@@ -1388,6 +1403,7 @@ def main(argv: list[str] | None = None) -> int:
     p_spd = sub.add_parser("speed-gate", help="Greedy token_sha256 parity + prefill/decode throughput check")
     p_spd.add_argument("--tag", required=True)
     p_spd.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
+    p_spd.add_argument("--api-key", default=os.environ.get("OPENAI_API_KEY", "local"))
     p_spd.add_argument("--model", default=None)
     p_spd.add_argument("--baseline", type=pathlib.Path, default=None, help="Baseline speed-gate JSON for greedy token_sha256 comparison")
     p_spd.add_argument("--out", type=pathlib.Path, required=True)
@@ -1428,7 +1444,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "speed-gate":
         base_rep = json.loads(args.baseline.read_text(encoding="utf-8")) if args.baseline and args.baseline.exists() else None
-        rep = run_speed_gate(args.base_url, model=args.model, baseline_report=base_rep, tag=args.tag)
+        rep = run_speed_gate(
+            args.base_url,
+            model=args.model,
+            baseline_report=base_rep,
+            tag=args.tag,
+            api_key=args.api_key,
+        )
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(rep, indent=2), encoding="utf-8")
         print(
@@ -1449,6 +1471,7 @@ def main(argv: list[str] | None = None) -> int:
                         "c8_think_wall_agg_tok_s",
                         "c8_tokens_per_round_med",
                         "lossless_greedy_sha_match",
+                        "greedy_sha_parity",
                     )
                 },
                 indent=2,
@@ -1459,8 +1482,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd in ("suite", "run"):
         raw_manifest = build_or_load_manifest(args.manifest, args.cybench_root)
         manifest = filter_manifest_for_tier(raw_manifest, args.tier)
-        client = v2.OpenAIClient(
+        client = api_client.OpenAIClient(
             base_url=args.base_url,
+            api_key=args.api_key,
             model=args.model,
             thinking=args.thinking,
             reasoning_effort=args.reasoning_effort,

@@ -66,3 +66,32 @@ def test_git_commits_use_github_noreply_identity_when_present() -> None:
         ae, ce = line.strip().split("|", 1)
         assert ae.endswith("@users.noreply.github.com"), f"Unexpected author email: {ae}"
         assert ce.endswith("@users.noreply.github.com"), f"Unexpected committer email: {ce}"
+
+
+def test_docs_charts_and_readme_stay_in_sync() -> None:
+    import xml.etree.ElementTree as ET
+
+    svg_text = (REPO_ROOT / "docs" / "pareto-frontier.svg").read_text(encoding="utf-8")
+    root = ET.fromstring(svg_text)
+    ns = {"svg": "http://www.w3.org/2000/svg"}
+    circles = [
+        (float(c.attrib["cx"]), float(c.attrib["cy"]))
+        for c in root.findall("./svg:circle", ns)
+    ]
+
+    html_text = (REPO_ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+    readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+
+    # Parse (tph, comp) pairs from RUNS in docs/index.html and verify SVG coordinates + README table presence
+    tph_vals = [float(m) for m in re.findall(r"\btph:\s*([0-9.]+)", html_text)]
+    comp_vals = [float(m) for m in re.findall(r"\bcomp:\s*([0-9.]+)", html_text)]
+    assert len(tph_vals) == len(comp_vals) == len(circles) and len(circles) >= 9
+
+    for tph, comp in zip(tph_vals, comp_vals):
+        exp_x = 64.0 + ((tph - 48.0) / 24.0) * 748.0
+        exp_y = 66.0 + ((72.0 - comp) / 30.0) * 340.0
+        assert any(abs(cx - exp_x) < 0.25 and abs(cy - exp_y) < 0.25 for cx, cy in circles), (
+            f"Missing SVG circle for (tph={tph}, comp={comp}) expected near ({exp_x:.1f}, {exp_y:.1f})"
+        )
+        assert f"| {comp:.1f}% |" in readme_text, f"Missing {comp:.1f}% in README table"
+        assert f"| {tph:.1f} |" in readme_text, f"Missing {tph:.1f} tasks/hr in README table"
