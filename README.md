@@ -2,6 +2,10 @@
 
 Benchmarks, TensorFold CUDA/Zig patches, sidecar utilities, and serving configs from local LLM testing on NVIDIA GB10 (`sm_121` — DGX Spark, Acer Veriton GN100, ASUS GX10, Lenovo PGX, etc.).
 
+![Qwen3.8-Flash-Next throughput vs accuracy on 1x NVIDIA GB10](docs/pareto-frontier.svg)
+
+Interactive version (hover breakdown + X/Y axis toggles): <https://jtpittman.github.io/gb10-lab/> ([`docs/index.html`](docs/index.html))
+
 ## Test system
 
 - Hardware: Acer Veriton GN100 (1x NVIDIA GB10 `sm_121`, 121.6 GiB unified LPDDR5X at 273 GB/s; 10x Cortex-X925 + 10x Cortex-A725)
@@ -109,6 +113,7 @@ python3 bench/eval.py speed-gate --base-url http://127.0.0.1:8080/v1 --tag basel
 
 ## Layout
 
+- `docs/` — static Pareto SVG (`pareto-frontier.svg`) and interactive chart (`index.html`)
 - `patches/tensorfold-v1.2.7/` — patches `0006`–`0011` on top of TensorFold `v1.2.7` + MiaAI `0001`–`0005`
 - `sidecars/` — `build_qsa_blend_sidecar.py` and `build_hot_draft_vocab.py` (+ calibrated token ID lists)
 - `serving/` — standalone TensorFold launcher, CUDA MPS script, and `llama-swap` compose setup

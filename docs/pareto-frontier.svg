@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 520" width="980" height="520" role="img" aria-label="GB10 Qwen3.8-Flash-Next throughput vs accuracy Pareto frontier">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  </style>
+  <rect x="0" y="0" width="980" height="520" rx="10" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="68" y="30" fill="#e6edf3" font-size="15" font-weight="600">Qwen3.8-Flash-Next on 1x NVIDIA GB10: Throughput vs. Accuracy</text>
+  <text x="68" y="49" fill="#8b949e" font-size="12">54-task suite (MathArena 2026 STEM, LiveCodeBench-Hard, Cybench CTF), BF16 paged KV</text>
+  <line x1="118.9" y1="68" x2="118.9" y2="460" stroke="#21262d" stroke-width="1"/>
+  <text x="118.9" y="480" fill="#8b949e" font-size="11" text-anchor="middle" class="mono">15</text>
+  <line x1="220.8" y1="68" x2="220.8" y2="460" stroke="#21262d" stroke-width="1"/>
+  <text x="220.8" y="480" fill="#8b949e" font-size="11" text-anchor="middle" class="mono">25</text>
+  <line x1="322.7" y1="68" x2="322.7" y2="460" stroke="#21262d" stroke-width="1"/>
+  <text x="322.7" y="480" fill="#8b949e" font-size="11" text-anchor="middle" class="mono">35</text>
+  <line x1="424.5" y1="68" x2="424.5" y2="460" stroke="#21262d" stroke-width="1"/>
+  <text x="424.5" y="480" fill="#8b949e" font-size="11" text-anchor="middle" class="mono">45</text>
+  <line x1="526.4" y1="68" x2="526.4" y2="460" stroke="#21262d" stroke-width="1"/>
+  <text x="526.4" y="480" fill="#8b949e" font-size="11" text-anchor="middle" class="mono">55</text>
+  <line x1="628.2" y1="68" x2="628.2" y2="460" stroke="#21262d" stroke-width="1"/>
+  <text x="628.2" y="480" fill="#8b949e" font-size="11" text-anchor="middle" class="mono">65</text>
+  <line x1="730.1" y1="68" x2="730.1" y2="460" stroke="#21262d" stroke-width="1"/>
+  <text x="730.1" y="480" fill="#8b949e" font-size="11" text-anchor="middle" class="mono">75</text>
+  <line x1="68" y1="425.2" x2="944" y2="425.2" stroke="#21262d" stroke-width="1"/>
+  <text x="58" y="429.2" fill="#8b949e" font-size="11" text-anchor="end" class="mono">45%</text>
+  <line x1="68" y1="338.0" x2="944" y2="338.0" stroke="#21262d" stroke-width="1"/>
+  <text x="58" y="342.0" fill="#8b949e" font-size="11" text-anchor="end" class="mono">55%</text>
+  <line x1="68" y1="250.9" x2="944" y2="250.9" stroke="#21262d" stroke-width="1"/>
+  <text x="58" y="254.9" fill="#8b949e" font-size="11" text-anchor="end" class="mono">65%</text>
+  <line x1="68" y1="163.8" x2="944" y2="163.8" stroke="#21262d" stroke-width="1"/>
+  <text x="58" y="167.8" fill="#8b949e" font-size="11" text-anchor="end" class="mono">75%</text>
+  <line x1="68" y1="76.7" x2="944" y2="76.7" stroke="#21262d" stroke-width="1"/>
+  <text x="58" y="80.7" fill="#8b949e" font-size="11" text-anchor="end" class="mono">85%</text>
+  <rect x="68" y="68" width="876" height="392" fill="none" stroke="#30363d" stroke-width="1"/>
+  <text x="506.0" y="504" fill="#c9d1d9" font-size="12" text-anchor="middle">End-to-end suite throughput (tasks / hour, 8 concurrent workers) →</text>
+  <text x="20" y="264.0" fill="#c9d1d9" font-size="12" text-anchor="middle" transform="rotate(-90 20 264.0)">Accuracy (%) →</text>
+  <line x1="525.4" y1="427.3" x2="630.3" y2="227.2" stroke="#3fb950" stroke-width="1.2" stroke-dasharray="3,3" opacity="0.55"/>
+  <polyline points="130.1,111.5 212.6,126.0 244.2,212.7 630.3,227.2" fill="none" stroke="#3fb950" stroke-width="2.2"/>
+  <polyline points="630.3,227.2 644.5,318.7 670.0,376.7" fill="none" stroke="#f85149" stroke-width="1.6" stroke-dasharray="5,4" opacity="0.8"/>
+  <g transform="translate(612, 38)">
+    <circle cx="6" cy="6" r="4.5" fill="#3fb950"/>
+    <text x="16" y="10" fill="#c9d1d9" font-size="11">Pareto frontier</text>
+    <circle cx="114" cy="6" r="4.5" fill="#58a6ff"/>
+    <text x="124" y="10" fill="#c9d1d9" font-size="11">Stock baseline</text>
+    <circle cx="218" cy="6" r="4.5" fill="#161b22" stroke="#f85149" stroke-width="1.8"/>
+    <text x="228" y="10" fill="#c9d1d9" font-size="11">Quality regression</text>
+  </g>
+  <line x1="130.1" y1="111.5" x2="137.9" y2="106.3" stroke="#484f58" stroke-width="0.9"/>
+  <circle cx="130.1" cy="111.5" r="5.5" fill="#3fb950" stroke="#0d1117" stroke-width="1.5"/>
+  <text x="142.1" y="103.5" fill="#e6edf3" font-size="11.5" font-weight="600" text-anchor="start">α=0.5 + all verifiers <tspan fill="#8b949e" font-weight="400" font-size="10.5">(81.0%)</tspan></text>
+  <line x1="212.6" y1="126.0" x2="220.4" y2="128.6" stroke="#484f58" stroke-width="0.9"/>
+  <circle cx="212.6" cy="126.0" r="5.5" fill="#3fb950" stroke="#0d1117" stroke-width="1.5"/>
+  <text x="224.6" y="130.0" fill="#e6edf3" font-size="11.5" font-weight="600" text-anchor="start">α=0.5 + STEM/CTF verifiers (K=1 code) <tspan fill="#8b949e" font-weight="400" font-size="10.5">(79.3%)</tspan></text>
+  <line x1="244.2" y1="212.7" x2="252.0" y2="206.2" stroke="#484f58" stroke-width="0.9"/>
+  <circle cx="244.2" cy="212.7" r="5.5" fill="#3fb950" stroke="#0d1117" stroke-width="1.5"/>
+  <text x="256.2" y="202.7" fill="#e6edf3" font-size="11.5" font-weight="600" text-anchor="start">α=0.5 + K=3 code judge <tspan fill="#8b949e" font-weight="400" font-size="10.5">(69.4%)</tspan></text>
+  <line x1="630.3" y1="227.2" x2="638.1" y2="222.0" stroke="#484f58" stroke-width="0.9"/>
+  <circle cx="630.3" cy="227.2" r="5.5" fill="#3fb950" stroke="#0d1117" stroke-width="1.5"/>
+  <text x="642.3" y="219.2" fill="#e6edf3" font-size="11.5" font-weight="600" text-anchor="start">α=0.5 single-pass (0007/0010/0011) <tspan fill="#8b949e" font-weight="400" font-size="10.5">(67.7%)</tspan></text>
+  <line x1="572.2" y1="279.1" x2="563.1" y2="275.2" stroke="#484f58" stroke-width="0.9"/>
+  <circle cx="572.2" cy="279.1" r="5" fill="#58a6ff" stroke="#0d1117" stroke-width="1.5"/>
+  <text x="558.2" y="273.1" fill="#c9d1d9" font-size="11.5" font-weight="500" text-anchor="end">Stock NVFP4 (α=0.0) <tspan fill="#8b949e" font-weight="400" font-size="10.5">(61.8%)</tspan></text>
+  <line x1="176.0" y1="320.0" x2="183.8" y2="323.3" stroke="#484f58" stroke-width="0.9"/>
+  <circle cx="176.0" cy="320.0" r="4.8" fill="#161b22" stroke="#f85149" stroke-width="1.8"/>
+  <text x="188.0" y="325.0" fill="#8b949e" font-size="11.5" font-weight="400" text-anchor="start">K=3 static AST vote <tspan fill="#8b949e" font-weight="400" font-size="10.5">(57.1%)</tspan></text>
+  <line x1="644.5" y1="318.7" x2="652.3" y2="321.3" stroke="#484f58" stroke-width="0.9"/>
+  <circle cx="644.5" cy="318.7" r="4.8" fill="#161b22" stroke="#f85149" stroke-width="1.8"/>
+  <text x="656.5" y="322.7" fill="#8b949e" font-size="11.5" font-weight="400" text-anchor="start">THINK_EXPERTS=7 (0008) <tspan fill="#8b949e" font-weight="400" font-size="10.5">(57.2%)</tspan></text>
+  <line x1="561.0" y1="357.4" x2="551.9" y2="353.5" stroke="#484f58" stroke-width="0.9"/>
+  <circle cx="561.0" cy="357.4" r="4.8" fill="#161b22" stroke="#f85149" stroke-width="1.8"/>
+  <text x="547.0" y="351.4" fill="#8b949e" font-size="11.5" font-weight="400" text-anchor="end">THINK_EXPERTS=8 (0008) <tspan fill="#8b949e" font-weight="400" font-size="10.5">(52.8%)</tspan></text>
+  <line x1="670.0" y1="376.7" x2="677.8" y2="379.3" stroke="#484f58" stroke-width="0.9"/>
+  <circle cx="670.0" cy="376.7" r="4.8" fill="#161b22" stroke="#f85149" stroke-width="1.8"/>
+  <text x="682.0" y="380.7" fill="#8b949e" font-size="11.5" font-weight="400" text-anchor="start">MXFP8 lm_head (0009, 81.5 tok/s) <tspan fill="#8b949e" font-weight="400" font-size="10.5">(50.6%)</tspan></text>
+  <line x1="572.2" y1="390.0" x2="563.1" y2="393.2" stroke="#484f58" stroke-width="0.9"/>
+  <circle cx="572.2" cy="390.0" r="4.8" fill="#161b22" stroke="#f85149" stroke-width="1.8"/>
+  <text x="558.2" y="395.0" fill="#8b949e" font-size="11.5" font-weight="400" text-anchor="end">mxfp8_cold split head (0011) <tspan fill="#8b949e" font-weight="400" font-size="10.5">(49.0%)</tspan></text>
+  <line x1="634.3" y1="410.6" x2="642.1" y2="413.9" stroke="#484f58" stroke-width="0.9"/>
+  <circle cx="634.3" cy="410.6" r="4.8" fill="#161b22" stroke="#f85149" stroke-width="1.8"/>
+  <text x="646.3" y="415.6" fill="#8b949e" font-size="11.5" font-weight="400" text-anchor="start">THINK_EXPERTS=6 (0008) <tspan fill="#8b949e" font-weight="400" font-size="10.5">(46.7%)</tspan></text>
+  <line x1="525.4" y1="427.3" x2="516.3" y2="436.4" stroke="#484f58" stroke-width="0.9"/>
+  <circle cx="525.4" cy="427.3" r="4.8" fill="#161b22" stroke="#f85149" stroke-width="1.8"/>
+  <text x="511.4" y="441.3" fill="#8b949e" font-size="11.5" font-weight="400" text-anchor="end">drowzeys α=1.0 (full reflection) <tspan fill="#8b949e" font-weight="400" font-size="10.5">(44.8%)</tspan></text>
+</svg>
