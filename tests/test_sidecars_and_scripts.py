@@ -183,3 +183,5 @@ def test_serving_scripts_syntax_and_dry_run() -> None:
     )
     assert "--speculative-algorithm DFLASH" in q4_dflash.stdout
     assert "--speculative-draft-kv-cache-dtype bf16" in q4_dflash.stdout
+    assert "--disable-radix-cache" in q4_dflash.stdout
+    assert "--enable-custom-logit-processor" in q4_dflash.stdout

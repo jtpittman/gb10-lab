@@ -57,6 +57,8 @@ case "$PROFILE" in
   sglang-dflash2)
     NEED_DFLASH=1
     SPEC_ARGS=(
+      --disable-radix-cache
+      --enable-custom-logit-processor
       --speculative-algorithm DFLASH
       --speculative-draft-model-path "/models/${DFLASH_SUB}"
       --speculative-dflash-block-size "${DFLASH_BLOCK_SIZE:-8}"

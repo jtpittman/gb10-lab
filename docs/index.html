@@ -188,6 +188,15 @@
         note: "Orthogonal projection (0.5 * W_stock + 0.5 * W_ablit) before applying patches 0007/0010/0011."
       },
       {
+        id: "qwen4_dflash2_tb16384_t10",
+        name: "Qwen4-35B-A3B + DFlash2 (tb=16K, t=1.0)",
+        cfg: "RadixArk Qwen4-35B-A3B-NVFP4 (44.4 GB) + DFlash2 · SGLang --disable-radix-cache · BF16 KV · tb=16384/20K · temp=1.0/top_p=0.95/top_k=20",
+        kind: "qwen4",
+        tph: 63.8, solo: 86.0, tps: 77.7, p10: 59.8,
+        comp: 62.58, full: null, stem: 72.73, code: 40.00, ctf: 75.00,
+        note: "+19.8 pts over untuned 12K (42.8%) via SGLang ThinkingBudgetLogitProcessor (tb=16K/20K), --disable-radix-cache, and official sampling (temp=1.0, top_p=0.95, top_k=20). Sets #1 single-pass 2026 STEM (72.7%) and ties #1 CTF (75.0%) on 1x GB10, beating 125B Stock Flash-Next (61.8%) and hosted OpenRouter 32K (52.7%)."
+      },
+      {
         id: "stock",
         name: "Qwen3.8-Flash-Next Stock NVFP4 (α=0.0)",
         cfg: "nvidia/Qwen3.8-Flash-Next-FP4-Local · BF16 KV · 0007/0010/0011 · effort=medium",
@@ -269,6 +278,15 @@
         note: "Reached 198 tok/s agg at c=8, but dropped 21.1 points across STEM, Code, and CTF."
       },
       {
+        id: "qwen4_dflash2_tb8192_t10",
+        name: "Qwen4-35B-A3B + DFlash2 (tb=8K, t=1.0)",
+        cfg: "RadixArk Qwen4-35B-A3B-NVFP4 + DFlash2 · SGLang --disable-radix-cache · BF16 KV · tb=8192/12K · temp=1.0/top_p=0.95/top_k=20",
+        kind: "qwen4",
+        tph: 98.4, solo: 86.0, tps: 77.7, p10: 59.8,
+        comp: 46.11, full: null, stem: 50.00, code: 30.00, ctf: 58.33,
+        note: "Tuned 12K-cap operating point (+3.3 pts overall, +10.0 pts Code, +14.6% tasks/hr vs untuned 12K). Pushes the 1x GB10 Pareto frontier out to 98.4 tasks/hr (32.9 min wall) with #1 c=8 aggregate decode (355.7 tok/s)."
+      },
+      {
         id: "inkling_sglang_e02",
         name: "Inkling-2-Mini (SGLang, low/0.6)",
         cfg: "Inkling-2-Mini 19 GB · SGLang · DSPARK K=7 + mxfp8 draft head · BF16 KV · effort=low · temp=0.6",
@@ -297,21 +315,21 @@
       },
       {
         id: "qwen4_dflash2_high_12k",
-        name: "Qwen4-35B-A3B + DFlash2 (high, 12K)",
-        cfg: "RadixArk Qwen4-35B-A3B-NVFP4 (44.4 GB) + DFlash2 (0.75 GB) · SGLang · BF16 KV · effort=high · temp=0.6 · cap=12K",
-        kind: "qwen4",
+        name: "Qwen4-35B-A3B untuned (t=0.6, 12K · Pruned)",
+        cfg: "RadixArk Qwen4-35B-A3B-NVFP4 + DFlash2 · SGLang · BF16 KV · no tb · temp=0.6 · cap=12K",
+        kind: "regressed",
         tph: 85.9, solo: 86.0, tps: 77.7, p10: 59.8,
         comp: 42.78, full: null, stem: 50.00, code: 20.00, ctf: 58.33,
-        note: "2.50x DFlash2 speedup over no-spec (34.4 tok/s) and #1 c=8 aggregate on 1x GB10 (355.7 tok/s wall agg, 2,874 tok/s 8K prefill, BF16 KV). Achieved 11/12 (91.7%) STEM & 4/5 (80.0%) Code precision on completed tasks, but truncated 10/22 STEM & 15/20 Code at 12K."
+        note: "Pre-tuning baseline without thinking budget or official temp=1.0/top_k=20; truncated 10/22 STEM & 15/20 Code at 12K. Strictly dominated by tb=8K, t=1.0 (46.1% @ 98.4 tasks/hr)."
       },
       {
         id: "qwen4_dflash2_high_32k",
-        name: "Qwen4-35B-A3B + DFlash2 (high, 32K)",
-        cfg: "RadixArk Qwen4-35B-A3B-NVFP4 + DFlash2 · SGLang · BF16 KV · effort=high · temp=0.6 · cap=32K (8K/turn CTF)",
-        kind: "qwen4",
+        name: "Qwen4-35B-A3B untuned (t=0.6, 32K · Pruned)",
+        cfg: "RadixArk Qwen4-35B-A3B-NVFP4 + DFlash2 · SGLang · BF16 KV · no tb · temp=0.6 · cap=32K",
+        kind: "regressed",
         tph: 41.2, solo: 86.0, tps: 77.7, p10: 59.8,
         comp: 40.81, full: null, stem: 59.09, code: 30.00, ctf: 33.33,
-        note: "Raising max_tokens to 32K lifted 2026 STEM +9.1 pts (59.1%) and Hard Code +10.0 pts (30.0%), though 8/22 STEM and 12/20 Code still hit 32K and end-to-end throughput halved (41.2 tasks/hr; CTF variance -25 pts on 12 tasks)."
+        note: "Untuned temp=0.6 with 32K cap (no thinking budget); 8/22 STEM & 12/20 Code still truncated. Superseded by tb=16K, t=1.0 (62.6% @ 63.8 tasks/hr)."
       },
       {
         id: "qwen27b_tb4096_med",

@@ -85,7 +85,7 @@ def test_docs_charts_and_readme_stay_in_sync() -> None:
     # Parse (tph, comp) pairs from RUNS in docs/index.html and verify SVG coordinates + README table presence
     tph_vals = [float(m) for m in re.findall(r"\btph:\s*([0-9.]+)", html_text)]
     comp_vals = [float(m) for m in re.findall(r"\bcomp:\s*([0-9.]+)", html_text)]
-    assert len(tph_vals) == len(comp_vals) == len(circles) and len(circles) >= 18
+    assert len(tph_vals) == len(comp_vals) == len(circles) and len(circles) >= 20
 
     for tph, comp in zip(tph_vals, comp_vals):
         exp_x = 64.0 + ((tph - 36.0) / 78.0) * 764.0

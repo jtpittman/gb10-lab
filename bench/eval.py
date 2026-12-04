@@ -1397,6 +1397,11 @@ def main(argv: list[str] | None = None) -> int:
     p_suite.add_argument("--thinking", choices=["default", "on", "off"], default="on")
     p_suite.add_argument("--reasoning-effort", default="medium")
     p_suite.add_argument("--temperature", type=float, default=0.6)
+    p_suite.add_argument("--top-p", type=float, default=None)
+    p_suite.add_argument("--top-k", type=int, default=None)
+    p_suite.add_argument("--preserve-thinking", choices=["default", "true", "false"], default="default")
+    p_suite.add_argument("--thinking-budget", type=int, default=0, help="SGLang custom_params.thinking_budget (requires --custom-logit-processor-file)")
+    p_suite.add_argument("--custom-logit-processor-file", type=pathlib.Path, default=None, help="Path to serialized SGLang CustomLogitProcessor JSON string")
     p_suite.add_argument("--workers", type=int, default=8)
     p_suite.add_argument("--max-inflight", type=int, default=6)
     p_suite.add_argument("--max-tokens", type=int, default=12288)
@@ -1489,6 +1494,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd in ("suite", "run"):
         raw_manifest = build_or_load_manifest(args.manifest, args.cybench_root)
         manifest = filter_manifest_for_tier(raw_manifest, args.tier)
+        clp_str = (
+            args.custom_logit_processor_file.read_text(encoding="utf-8").strip()
+            if args.custom_logit_processor_file is not None
+            else ""
+        )
         client = api_client.OpenAIClient(
             base_url=args.base_url,
             api_key=args.api_key,
@@ -1496,6 +1506,11 @@ def main(argv: list[str] | None = None) -> int:
             thinking=args.thinking,
             reasoning_effort=args.reasoning_effort,
             temperature=args.temperature,
+            top_p=args.top_p,
+            top_k=args.top_k,
+            preserve_thinking=args.preserve_thinking,
+            thinking_budget=args.thinking_budget,
+            custom_logit_processor=clp_str,
             timeout=args.timeout,
             max_inflight=args.max_inflight,
         )

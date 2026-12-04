@@ -52,6 +52,11 @@ class OpenAIClient:
         thinking: str = "default",
         reasoning_effort: str = "",
         temperature: float = 0.6,
+        top_p: float | None = None,
+        top_k: int | None = None,
+        preserve_thinking: str = "default",
+        thinking_budget: int = 0,
+        custom_logit_processor: str = "",
         system_prompt: str = "",
         timeout: int = 1800,
         max_inflight: int = 0,
@@ -63,6 +68,11 @@ class OpenAIClient:
         self.thinking = thinking
         self.reasoning_effort = reasoning_effort
         self.temperature = temperature
+        self.top_p = top_p
+        self.top_k = top_k
+        self.preserve_thinking = preserve_thinking
+        self.thinking_budget = thinking_budget
+        self.custom_logit_processor = custom_logit_processor
         self.system_prompt = system_prompt.strip()
         self.timeout = timeout
         self.max_inflight = max_inflight
@@ -114,21 +124,40 @@ class OpenAIClient:
             "temperature": temp,
             "stream": False,
         }
+        if self.top_p is not None:
+            body["top_p"] = self.top_p
+        if self.top_k is not None:
+            body["top_k"] = self.top_k
         if tools:
             body["tools"] = tools
-        if eff_thinking == "off":
-            body["chat_template_kwargs"] = {"enable_thinking": False}
-        elif eff_thinking == "on":
-            body["chat_template_kwargs"] = {"enable_thinking": True}
-        if eff_effort and eff_thinking != "off":
-            try:
-                num_effort = float(eff_effort)
-            except (TypeError, ValueError):
-                body["reasoning_effort"] = eff_effort
-            else:
+
+        is_openrouter = "openrouter.ai" in self.base_url
+        if is_openrouter:
+            if eff_thinking == "off":
+                body["reasoning"] = {"enabled": False}
+            elif eff_effort:
+                body["reasoning"] = {"effort": eff_effort}
+        else:
+            if eff_thinking == "off":
+                body["chat_template_kwargs"] = {"enable_thinking": False}
+            elif eff_thinking == "on":
+                body["chat_template_kwargs"] = {"enable_thinking": True}
+            if self.preserve_thinking in ("true", "false"):
                 ctk = dict(body.get("chat_template_kwargs") or {})
-                ctk["reasoning_effort"] = num_effort
+                ctk["preserve_thinking"] = self.preserve_thinking == "true"
                 body["chat_template_kwargs"] = ctk
+            if eff_effort and eff_thinking != "off":
+                try:
+                    num_effort = float(eff_effort)
+                except (TypeError, ValueError):
+                    body["reasoning_effort"] = eff_effort
+                else:
+                    ctk = dict(body.get("chat_template_kwargs") or {})
+                    ctk["reasoning_effort"] = num_effort
+                    body["chat_template_kwargs"] = ctk
+            if self.custom_logit_processor and self.thinking_budget > 0:
+                body["custom_logit_processor"] = self.custom_logit_processor
+                body["custom_params"] = {"thinking_budget": int(self.thinking_budget)}
 
         payload_bytes = json.dumps(body).encode("utf-8")
         with self._sem:

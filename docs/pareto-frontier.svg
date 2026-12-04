@@ -41,8 +41,8 @@
   <rect x="64" y="66" width="764" height="354" fill="none" stroke="#243047" stroke-width="1"/>
   <text x="446.0" y="466" fill="#cbd5e1" font-size="12.5" font-weight="600" text-anchor="middle">End-to-end throughput (tasks / hour, 8 workers / max 6 in-flight) →</text>
   <text x="18" y="243.0" fill="#cbd5e1" font-size="12.5" font-weight="600" text-anchor="middle" transform="rotate(-90 18 243.0)">Single-pass accuracy (%) →</text>
-  <path d="M 64.0 102.0 L 350.0 102.0 L 350.0 237.8 L 380.4 237.8 L 380.4 264.6 L 478.3 264.6 L 478.3 270.1 L 480.3 270.1 L 480.3 312.3 L 552.8 312.3 L 552.8 344.6 L 770.2 344.6 L 770.2 420.0 L 64.0 420.0 Z" fill="rgba(46, 204, 113, 0.08)"/>
-  <path d="M 64.0 102.0 L 350.0 102.0 L 350.0 237.8 L 380.4 237.8 L 380.4 264.6 L 478.3 264.6 L 478.3 270.1 L 480.3 270.1 L 480.3 312.3 L 552.8 312.3 L 552.8 344.6 L 770.2 344.6 L 770.2 420.0" fill="none" stroke="#2ecc71" stroke-width="2.5"/>
+  <path d="M 64.0 102.0 L 350.0 102.0 L 350.0 237.8 L 380.4 237.8 L 380.4 264.6 L 478.3 264.6 L 478.3 270.1 L 480.3 270.1 L 480.3 284.2 L 675.2 284.2 L 675.2 344.6 L 770.2 344.6 L 770.2 420.0 L 64.0 420.0 Z" fill="rgba(46, 204, 113, 0.08)"/>
+  <path d="M 64.0 102.0 L 350.0 102.0 L 350.0 237.8 L 380.4 237.8 L 380.4 264.6 L 478.3 264.6 L 478.3 270.1 L 480.3 270.1 L 480.3 284.2 L 675.2 284.2 L 675.2 344.6 L 770.2 344.6 L 770.2 420.0" fill="none" stroke="#2ecc71" stroke-width="2.5"/>
   <g transform="translate(558, 76)">
     <rect x="0" y="0" width="260" height="140" rx="6" fill="#131a26" fill-opacity="0.95" stroke="#243047" stroke-width="1"/>
     <line x1="8" y1="16" x2="22" y2="16" stroke="#2ecc71" stroke-width="2.5"/>
@@ -60,54 +60,58 @@
     <text x="28" y="115" fill="#93a3bc" font-size="11.5">Regression / pruned config</text>
     <text x="10" y="131" fill="#93a3bc" font-size="10.5">Interactive version hides regressions by default</text>
   </g>
-  <line x1="350.0" y1="102.0" x2="358.0" y2="249.0" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
+  <line x1="350.0" y1="102.0" x2="358.0" y2="233.0" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
   <circle cx="350.0" cy="102.0" r="6.5" fill="#2ecc71" stroke="#2ecc71" stroke-width="1.8"/>
-  <text x="360.0" y="252.0" fill="#f0f6fc" font-size="10.8" font-weight="600" text-anchor="start">Qwen3.8-Flash-Next α=0.5 + 0007/0010/0011 <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(67.7%)</tspan></text>
-  <line x1="335.3" y1="102.0" x2="343.3" y2="233.0" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
+  <text x="360.0" y="236.0" fill="#f0f6fc" font-size="10.6" font-weight="600" text-anchor="start">Qwen3.8-Flash-Next α=0.5 + 0007/0010/0011 <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(67.7%)</tspan></text>
   <circle cx="335.3" cy="102.0" r="5.2" fill="#2ea043" stroke="#0b0f17" stroke-width="1.5"/>
-  <text x="345.3" y="236.0" fill="#e6edf7" font-size="10.8" font-weight="500" text-anchor="start">Qwen3.8-Flash-Next α=0.5 (unpatched) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(67.7%)</tspan></text>
+  <text x="325.3" y="106.0" fill="#e6edf7" font-size="10.6" font-weight="500" text-anchor="end">Qwen3.8-Flash-Next α=0.5 (unpatched) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(67.7%)</tspan></text>
+  <line x1="336.3" y1="145.4" x2="344.3" y2="248.4" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
+  <circle cx="336.3" cy="145.4" r="6.0" fill="#06b6d4" stroke="#0b0f17" stroke-width="1.6"/>
+  <text x="346.3" y="251.4" fill="#f0f6fc" font-size="10.6" font-weight="600" text-anchor="start">Qwen4-35B-A3B + DFlash2 (tb=16K, t=1.0) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(62.6%)</tspan></text>
   <line x1="294.2" y1="152.2" x2="302.2" y2="265.2" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
   <circle cx="294.2" cy="152.2" r="5.5" fill="#4ea1ff" stroke="#0b0f17" stroke-width="1.5"/>
-  <text x="304.2" y="268.2" fill="#e6edf7" font-size="10.8" font-weight="500" text-anchor="start">Qwen3.8-Flash-Next Stock NVFP4 (α=0.0) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(61.8%)</tspan></text>
-  <line x1="363.7" y1="190.6" x2="371.7" y2="287.6" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
+  <text x="304.2" y="268.2" fill="#e6edf7" font-size="10.6" font-weight="500" text-anchor="start">Qwen3.8-Flash-Next Stock NVFP4 (α=0.0) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(61.8%)</tspan></text>
+  <line x1="363.7" y1="190.6" x2="371.7" y2="285.6" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
   <circle cx="363.7" cy="190.6" r="4.4" fill="#131a26" stroke="#ef4444" stroke-width="1.8"/>
-  <text x="373.7" y="290.6" fill="#8b949e" font-size="10.8" font-weight="400" text-anchor="start">THINK_EXPERTS=7 (Killed) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(57.2%)</tspan></text>
+  <text x="373.7" y="288.6" fill="#8b949e" font-size="10.6" font-weight="400" text-anchor="start">THINK_EXPERTS=7 (Killed) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(57.2%)</tspan></text>
   <circle cx="283.4" cy="228.0" r="4.4" fill="#131a26" stroke="#ef4444" stroke-width="1.8"/>
-  <text x="273.4" y="232.0" fill="#8b949e" font-size="10.8" font-weight="400" text-anchor="end">THINK_EXPERTS=8 (Killed) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(52.8%)</tspan></text>
+  <text x="273.4" y="232.0" fill="#8b949e" font-size="10.6" font-weight="400" text-anchor="end">THINK_EXPERTS=8 (Killed) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(52.8%)</tspan></text>
   <line x1="380.4" y1="237.8" x2="388.4" y2="304.8" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
   <circle cx="380.4" cy="237.8" r="5.8" fill="#a855f7" stroke="#2ecc71" stroke-width="1.6"/>
-  <text x="390.4" y="307.8" fill="#f0f6fc" font-size="10.8" font-weight="600" text-anchor="start">Inkling-2-Mini (vLLM, low/0.6) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(51.6%)</tspan></text>
-  <line x1="388.2" y1="246.7" x2="396.2" y2="329.7" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
+  <text x="390.4" y="307.8" fill="#f0f6fc" font-size="10.6" font-weight="600" text-anchor="start">Inkling-2-Mini (vLLM, low/0.6) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(51.6%)</tspan></text>
+  <line x1="388.2" y1="246.7" x2="396.2" y2="327.7" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
   <circle cx="388.2" cy="246.7" r="4.4" fill="#131a26" stroke="#ef4444" stroke-width="1.8"/>
-  <text x="398.2" y="332.7" fill="#8b949e" font-size="10.8" font-weight="400" text-anchor="start">MXFP8 lm_head (Killed) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(50.6%)</tspan></text>
+  <text x="398.2" y="330.7" fill="#8b949e" font-size="10.6" font-weight="400" text-anchor="start">MXFP8 lm_head (Killed) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(50.6%)</tspan></text>
   <line x1="294.2" y1="259.5" x2="302.2" y2="216.5" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
   <circle cx="294.2" cy="259.5" r="4.4" fill="#131a26" stroke="#ef4444" stroke-width="1.8"/>
-  <text x="304.2" y="219.5" fill="#8b949e" font-size="10.8" font-weight="400" text-anchor="start">mxfp8_cold split head (Killed) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(49.0%)</tspan></text>
-  <line x1="478.3" y1="264.6" x2="486.3" y2="345.6" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
+  <text x="304.2" y="219.5" fill="#8b949e" font-size="10.6" font-weight="400" text-anchor="start">mxfp8_cold split head (Killed) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(49.0%)</tspan></text>
+  <line x1="478.3" y1="264.6" x2="486.3" y2="343.6" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
   <circle cx="478.3" cy="264.6" r="5.8" fill="#a855f7" stroke="#2ecc71" stroke-width="1.6"/>
-  <text x="488.3" y="348.6" fill="#f0f6fc" font-size="10.8" font-weight="600" text-anchor="start">Inkling-2-Mini-Unc (SGLang, low/0.6) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(48.4%)</tspan></text>
-  <line x1="480.3" y1="270.1" x2="488.3" y2="361.1" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
+  <text x="488.3" y="346.6" fill="#f0f6fc" font-size="10.6" font-weight="600" text-anchor="start">Inkling-2-Mini-Unc (SGLang, low/0.6) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(48.4%)</tspan></text>
+  <line x1="480.3" y1="270.1" x2="488.3" y2="359.1" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
   <circle cx="480.3" cy="270.1" r="5.8" fill="#f39c12" stroke="#2ecc71" stroke-width="1.6"/>
-  <text x="490.3" y="364.1" fill="#f0f6fc" font-size="10.8" font-weight="600" text-anchor="start">Qwen3.8-27B + DFlash2 (tb=8192) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(47.8%)</tspan></text>
+  <text x="490.3" y="362.1" fill="#f0f6fc" font-size="10.6" font-weight="600" text-anchor="start">Qwen3.8-27B + DFlash2 (tb=8192) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(47.8%)</tspan></text>
   <circle cx="353.9" cy="279.5" r="4.4" fill="#131a26" stroke="#ef4444" stroke-width="1.8"/>
-  <text x="343.9" y="285.5" fill="#8b949e" font-size="10.8" font-weight="400" text-anchor="end">THINK_EXPERTS=6 (Killed) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(46.7%)</tspan></text>
-  <line x1="387.2" y1="288.0" x2="395.2" y2="377.0" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
+  <text x="343.9" y="283.5" fill="#8b949e" font-size="10.6" font-weight="400" text-anchor="end">THINK_EXPERTS=6 (Killed) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(46.7%)</tspan></text>
+  <line x1="675.2" y1="284.2" x2="667.2" y2="375.2" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
+  <circle cx="675.2" cy="284.2" r="6.0" fill="#06b6d4" stroke="#2ecc71" stroke-width="1.6"/>
+  <text x="665.2" y="378.2" fill="#f0f6fc" font-size="10.6" font-weight="600" text-anchor="end">Qwen4-35B-A3B + DFlash2 (tb=8K, t=1.0) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(46.1%)</tspan></text>
+  <line x1="387.2" y1="288.0" x2="395.2" y2="391.0" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
   <circle cx="387.2" cy="288.0" r="5.8" fill="#a855f7" stroke="#0b0f17" stroke-width="1.6"/>
-  <text x="397.2" y="380.0" fill="#e6edf7" font-size="10.8" font-weight="500" text-anchor="start">Inkling-2-Mini (SGLang, low/0.6) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(45.7%)</tspan></text>
-  <line x1="249.1" y1="295.7" x2="257.1" y2="346.7" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
+  <text x="397.2" y="394.0" fill="#e6edf7" font-size="10.6" font-weight="500" text-anchor="start">Inkling-2-Mini (SGLang, low/0.6) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(45.7%)</tspan></text>
+  <line x1="249.1" y1="295.7" x2="257.1" y2="344.7" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
   <circle cx="249.1" cy="295.7" r="4.4" fill="#131a26" stroke="#ef4444" stroke-width="1.8"/>
-  <text x="259.1" y="349.7" fill="#8b949e" font-size="10.8" font-weight="400" text-anchor="start">Flash-Next α=1.0 (Killed) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(44.8%)</tspan></text>
-  <line x1="246.2" y1="311.0" x2="254.2" y2="394.0" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
+  <text x="259.1" y="347.7" fill="#8b949e" font-size="10.6" font-weight="400" text-anchor="start">Flash-Next α=1.0 (Killed) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(44.8%)</tspan></text>
+  <line x1="246.2" y1="311.0" x2="254.2" y2="406.0" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
   <circle cx="246.2" cy="311.0" r="4.4" fill="#131a26" stroke="#ef4444" stroke-width="1.8"/>
-  <text x="256.2" y="397.0" fill="#8b949e" font-size="10.8" font-weight="400" text-anchor="start">Inkling default med/1.0 (Pruned) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(42.9%)</tspan></text>
-  <line x1="552.8" y1="312.3" x2="560.8" y2="393.3" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
-  <circle cx="552.8" cy="312.3" r="5.8" fill="#06b6d4" stroke="#2ecc71" stroke-width="1.6"/>
-  <text x="562.8" y="396.3" fill="#f0f6fc" font-size="10.8" font-weight="600" text-anchor="start">Qwen4-35B-A3B + DFlash2 (high, 12K) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(42.8%)</tspan></text>
-  <circle cx="114.9" cy="328.9" r="5.8" fill="#06b6d4" stroke="#0b0f17" stroke-width="1.6"/>
-  <text x="124.9" y="332.9" fill="#e6edf7" font-size="10.8" font-weight="500" text-anchor="start">Qwen4-35B-A3B + DFlash2 (high, 32K) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(40.8%)</tspan></text>
-  <line x1="770.2" y1="344.6" x2="762.2" y2="409.6" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
+  <text x="256.2" y="409.0" fill="#8b949e" font-size="10.6" font-weight="400" text-anchor="start">Inkling default med/1.0 (Pruned) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(42.9%)</tspan></text>
+  <line x1="552.8" y1="312.3" x2="560.8" y2="407.3" stroke="#334155" stroke-width="0.9" stroke-dasharray="2,2"/>
+  <circle cx="552.8" cy="312.3" r="4.4" fill="#131a26" stroke="#ef4444" stroke-width="1.8"/>
+  <text x="562.8" y="410.3" fill="#8b949e" font-size="10.6" font-weight="400" text-anchor="start">Qwen4 untuned (t=0.6, 12K · Pruned) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(42.8%)</tspan></text>
+  <circle cx="114.9" cy="328.9" r="4.4" fill="#131a26" stroke="#ef4444" stroke-width="1.8"/>
+  <text x="124.9" y="330.9" fill="#8b949e" font-size="10.6" font-weight="400" text-anchor="start">Qwen4 untuned (t=0.6, 32K · Pruned) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(40.8%)</tspan></text>
   <circle cx="770.2" cy="344.6" r="5.8" fill="#f39c12" stroke="#2ecc71" stroke-width="1.6"/>
-  <text x="760.2" y="412.6" fill="#f0f6fc" font-size="10.8" font-weight="600" text-anchor="end">Qwen3.8-27B + DFlash2 (tb=4096) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(38.9%)</tspan></text>
+  <text x="760.2" y="348.6" fill="#f0f6fc" font-size="10.6" font-weight="600" text-anchor="end">Qwen3.8-27B + DFlash2 (tb=4096) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(38.9%)</tspan></text>
   <circle cx="621.3" cy="398.7" r="4.4" fill="#131a26" stroke="#ef4444" stroke-width="1.8"/>
-  <text x="611.3" y="402.7" fill="#8b949e" font-size="10.8" font-weight="400" text-anchor="end">Qwen4-35B-A3B (low, 12K · Pruned) <tspan fill="#93a3bc" font-weight="400" font-size="9.8">(32.5%)</tspan></text>
+  <text x="611.3" y="402.7" fill="#8b949e" font-size="10.6" font-weight="400" text-anchor="end">Qwen4 untuned (low, 12K · Pruned) <tspan fill="#93a3bc" font-weight="400" font-size="9.6">(32.5%)</tspan></text>
 </svg>

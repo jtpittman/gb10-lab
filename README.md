@@ -73,11 +73,13 @@ All of the engine changes below verified bit-identical (`15/15` greedy token SHA
 - **`BF16` vs `4-bit + DFlash2`:** Serving `Qwen3.8-27B-BF16` (`52 GB`) hits GB10's 273 GB/s bandwidth ceiling at **`4.67 tok/s` solo** and **`17.6 tok/s` `c=8` aggregate** (`18.6×` slower solo / `16.8×` slower at `c=8` than `4-bit + DFlash2`; TensorFold also disallows external `--drafter` on BF16 checkpoints and `--drafter-bits 0` on CUDA). Note also that `--prompt-cache-disk` exits with `ProbeUnmarked` on `Qwen3.8-27B`; use RAM KV/prefix caching instead.
 - **Thinking budget & full-suite result:** Raising `--thinking-budget` from `4096` to `8192` (`effort=medium`) jumped 54-task STEM by **`+18.2 pts`** (`31.8% -> 50.0%`) and overall accuracy from `38.9%` (`108.1 tasks/hr`) to **`47.8%` (`78.5 tasks/hr`)**, dominating `effort=high` (`47.9%` at `62.4 tasks/hr`). On the full 85-task suite, `Qwen3.8-27B + DFlash2` (`tb=8192`, `medium`) scored **`35.3%` at `104.7 tasks/hr`** (`48.7 min` wall — `31.3%` STEM, `33.3%` Code, `41.2%` CTF).
 
-### 7. `Qwen4-35B-A3B-NVFP4` + `DFlash2`: `355.7 tok/s` `c=8` agg & deep-reasoning token-cap tradeoff
+### 7. `Qwen4-35B-A3B-NVFP4` + `DFlash2`: `355.7 tok/s` `c=8` agg & `+19.8 pts` thinking-budget tuning (`42.8% -> 62.6%`)
 
 - **`DFlash2` (`2.50×`) beats native `NEXTN` (`1.35×`) and sets #1 `c=8` aggregate on 1× GB10:** `RadixArk/Qwen4-35B-A3B-NVFP4` (`44.4 GiB` weights, experts-only NVFP4 + FP8 PLE) runs at `34.4 tok/s` solo (`158.2` `c=8` agg) without speculation, `46.4 tok/s` solo (`231.2` `c=8` agg) with native BF16 `NEXTN` MTP, and **`86.0 tok/s` solo / `77.7 tok/s` `c=4` median / `355.7 tok/s` `c=8` wall aggregate (`2,874 tok/s` cold 8K prefill)** with `RadixArk/Qwen4-35B-A3B-Dflash2` (`754 MB`, block size 8, `4.5–5.7` avg accept length). Enabling `DFLASH` with `--speculative-draft-kv-cache-dtype bf16` also keeps both target and draft KV caches in exact `bfloat16` (`719K` KV tokens, `24 GiB` host RAM still free) instead of SGLang's default `FP4_E4M3_BLOCK16` KV cache.
-- **Persist `/root/.cache/sglang` for SM121 FlashInfer autotune:** First cold boot runs FlashInfer `sm_121` autotune (`508s`); bind-mounting `/root/.cache/sglang` in [`serving/run-qwen4.sh`](serving/run-qwen4.sh) cuts warm restarts to `236–242s`.
-- **Deep-reasoning token-cap tradeoff (`12K` vs `32K`):** At the standard `12K` cap (`effort=high, temp=0.6`), `Qwen4-35B-A3B + DFlash2` lands directly on the 1× GB10 Pareto frontier at **`42.8%` and `85.9 tasks/hr`** (`50.0%` STEM, `20.0%` Code, `58.3%` CTF) — achieving **`11/12` (`91.7%`) STEM** and **`4/5` (`80.0%`) Code** precision on completed tasks, while coherently deriving past `12K` tokens (`10/22` STEM and `15/20` Code truncated, zero looping). Raising `--max-tokens 32768` jumped **2026 STEM `+9.1 pts` (`59.1%`)** and **Hard Code `+10.0 pts` (`30.0%`)**, though `8/22` STEM and `12/20` Code still hit `32K` and suite throughput halved to `41.2 tasks/hr` (`40.8%` overall with CTF variance). Lowering to `effort=low` at `12K` hurt accuracy (`32.5%` at `92.9 tasks/hr`) while still truncating `11/22` STEM and `14/20` Code.
+- **Persist `/root/.cache/sglang` + `--disable-radix-cache`:** First cold boot runs FlashInfer `sm_121` autotune (`508s`); bind-mounting `/root/.cache/sglang` in [`serving/run-qwen4.sh`](serving/run-qwen4.sh) cuts warm restarts to `224–242s`. Passing `--disable-radix-cache` (matching RadixArk's DFlash2 recipe) also eliminates intermittent empty-tail multi-turn CTF exits with hybrid GDN/Mamba state.
+- **Why untuned `Qwen4` looked weak (`42.8%`) and how `+19.8 pts` was recovered (`62.6%`):** Untuned `temp=0.6` without a thinking budget achieved **`91.7%` STEM (`11/12`)** and **`80.0%` Code (`4/5`)** precision on completed tasks, but coherently derived past `12K` tokens (`10/22` STEM and `15/20` Code died mid-`<think>` with `empty_code`; even at `32K`, `8/22` STEM & `12/20` Code still truncated). Adding **three fixes together** — (1) Qwen4's official thinking sampling (`temperature=1.0, top_p=0.95, top_k=20`), (2) `--disable-radix-cache`, and (3) SGLang's `ThinkingBudgetLogitProcessor` (`<think>=248068`, `</think>=248069`, `\n=198`, supported natively inside `DFLASH` target verify) — transformed the curve:
+  - **`tb=8192 / 12K cap` (`temp=1.0/0.95/20`):** **`46.1%` at `98.4 tasks/hr`** (`+3.3 pts` overall, `+10.0 pts` Code, `+14.6%` tasks/hr over untuned `12K`), pushing the 1× GB10 Pareto frontier out to `98.4 tasks/hr`.
+  - **`tb=16384 / 20K cap` (`temp=1.0/0.95/20`):** **`62.6%` at `63.8 tasks/hr`** (`+19.8 pts` over untuned `12K`) — setting the **#1 single-pass 2026 STEM score on 1× GB10 (`72.7%`, `16/22`)**, tying **#1 Cybench CTF (`75.0%`, `9/12`)**, and beating both 125B Stock `Qwen3.8-Flash-Next` (`61.8%` at `59.5 tasks/hr`) and an unquantized hosted OpenRouter reference (`qwen/qwen4-35b-a3b`, `32K` cap without thinking budget: `52.7%` — `68.2%` STEM, `40.0%` Code, `50.0%` CTF, `7/22` STEM & `9/20` Code still truncated).
 
 ## Benchmark numbers
 
@@ -106,6 +108,7 @@ All of the engine changes below verified bit-identical (`15/15` greedy token SHA
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `Flash-Next` `alpha = 0.5` QSA blend + `0007/0010/0011` patches | 67.7% | 45.1% | 65.2 | 77.6 | 68.2% (40.6% full) | 60.0% (41.7% full) | 75.0% (52.9% full) |
 | `Flash-Next` `alpha = 0.5` QSA blend (unpatched `v1.2.7`) | 67.7% | 45.1% | 63.7 | 74.7 | 68.2% (40.6% full) | 60.0% (41.7% full) | 75.0% (52.9% full) |
+| `Qwen4-35B-A3B-NVFP4` + `DFlash2` (`tb=16K/20K`, `temp=1.0/0.95/20`) | 62.6% | — | 63.8 | 86.0 | **72.7%** | 40.0% | **75.0%** |
 | `Flash-Next` Stock `NVFP4` (`alpha = 0.0`) | 61.8% | 42.3% | 59.5 | 77.6 | 63.6% (43.8% full) | 55.0% (36.1% full) | 66.7% (47.1% full) |
 | `Flash-Next` `THINK_EXPERTS=7` (`0008`) | 57.2% | — | 66.6 | 78.0 | 50.0% | 55.0% | 66.7% |
 | `Flash-Next` `THINK_EXPERTS=8` (`0008`) | 52.8% | — | 58.4 | 76.5 | 50.0% | 50.0% | 58.3% |
@@ -115,11 +118,12 @@ All of the engine changes below verified bit-identical (`15/15` greedy token SHA
 | `Inkling-2-Mini-OpenUncensored` (`SGLang`, `low`, `temp=0.6`) | 48.4% | — | 78.3 | 55.6 | 63.6% | 40.0% | 41.7% |
 | `Qwen3.8-27B` Dense + `DFlash2` (`tb=8192`, `effort=medium`) | 47.8% | 35.3% | 78.5 | 87.0 | 50.0% (31.3% full) | 35.0% (33.3% full) | 58.3% (41.2% full) |
 | `Flash-Next` `THINK_EXPERTS=6` (`0008`) | 46.7% | — | 65.6 | 78.0 | 50.0% | 40.0% | 50.0% |
+| `Qwen4-35B-A3B-NVFP4` + `DFlash2` (`tb=8K/12K`, `temp=1.0/0.95/20`) | 46.1% | — | 98.4 | 86.0 | 50.0% | 30.0% | 58.3% |
 | `Inkling-2-Mini` (`SGLang`, `mxfp8` draft, `low`, `temp=0.6`) | 45.7% | 40.6% | 69.0 | 55.6 | 63.6% (**46.9% full**) | 40.0% (27.8% full) | 33.3% (47.1% full) |
 | `Flash-Next` `drowzeys` (`alpha = 1.0` full reflection) | 44.8% | 31.4% | 54.9 | 77.6 | 40.9% (28.1% full) | 35.0% (25.0% full) | 58.3% (41.2% full) |
 | `Inkling-2-Mini` (`vLLM` default `effort=medium`, `temp=1.0`) | 42.9% | — | 54.6 | 59.1 | 45.5% | 25.0% | 58.3% |
-| `Qwen4-35B-A3B-NVFP4` + `DFlash2` (`SGLang`, `effort=high`, `cap=12K`) | 42.8% | — | 85.9 | 86.0 | 50.0% | 20.0% | 58.3% |
-| `Qwen4-35B-A3B-NVFP4` + `DFlash2` (`SGLang`, `effort=high`, `cap=32K`) | 40.8% | — | 41.2 | 86.0 | 59.1% | 30.0% | 33.3% |
+| `Qwen4-35B-A3B-NVFP4` + `DFlash2` (untuned `temp=0.6`, `cap=12K`) | 42.8% | — | 85.9 | 86.0 | 50.0% | 20.0% | 58.3% |
+| `Qwen4-35B-A3B-NVFP4` + `DFlash2` (untuned `temp=0.6`, `cap=32K`) | 40.8% | — | 41.2 | 86.0 | 59.1% | 30.0% | 33.3% |
 | `Qwen3.8-27B` Dense + `DFlash2` (`tb=4096`, `effort=medium`) | 38.9% | — | 108.1 | 87.0 | 31.8% | 35.0% | 50.0% |
 | `Qwen4-35B-A3B-NVFP4` + `DFlash2` (`SGLang`, `effort=low`, `cap=12K`) | 32.5% | — | 92.9 | 86.0 | 40.9% | 15.0% | 41.7% |
 
