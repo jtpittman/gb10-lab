@@ -129,6 +129,18 @@ All of the engine changes below verified bit-identical (`15/15` greedy token SHA
 
 *(Note: A fresh 54-task reference capture of `Flash-Next alpha=0.5` at `temperature=0.6` scored `58.2%` [`54.5%` STEM, `45.0%` Code, `75.0%` CTF at `70.7 tasks/hr`], reflecting ~`±5 pts` single-seed variance on 20–22 task axes; that per-task JSON is used for the paired oracle and router comparisons below.)*
 
+## 2× GB10 (`TP=2`, `243 GiB`) Bring-Up & Early Screening ([`docs/2x-gb10.html`](docs/2x-gb10.html))
+
+Dual-rail 200GbE ConnectX-7 RoCEv2 (`MTU 9000` jumbo frames, `0.36ms` RTT, `NCCL_IB_GID_INDEX=3`, UID-scoped zero-LAN/WAN egress) is live across 2× GB10 (`243 GiB` unified LPDDR5X). Early results (local `TP=2` non-stock tuning in progress):
+
+- **Measured `DeepSeek-V4-Flash-0731-NVFP4` (`165 GiB`, `TP=2`, `B12X` + 3-stage `DSpark K=5`, `FP8` KV):**
+  - `speed-gate`: **`65.2 tok/s` solo** (`4.62` mean accept length, `72.5%` draft acceptance), **`29.2 / 24.8 tok/s` `c=4`** (`85.0` agg), **`20.2 tok/s` `c=8` (`123.5` agg)**, `862 tok/s` cold 8K prefill.
+  - **KV capacity & `sm_121` caveats:** `85.1 GiB`/node weights leaves `11.62 GiB`/node FP8 KV (`185,074` tokens = `1.41×` at `131K` context). `B12X` compressed sparse MLA raises `NotImplementedError` on `--decode-context-parallel-size 2` (`DCP=2`), and vLLM V2 `thinking_token_budget` times out under `DSpark` (`RPC call to sample_tokens timed out`).
+- **Hosted OpenRouter stock screening (`16K` cap, same 54-task suite — accuracy reference only, not plotted as local GB10 throughput):**
+  - `hy4-flash` (`150 GiB`, MLA + sliding window): **`63.4%`** (`63.6%` STEM, **`60.0%`** Hard Code, `66.7%` CTF)
+  - `DeepSeek-V4-Flash-0731` (`165 GiB`, `effort=low`): **`53.4%`** (`63.6%` STEM, `30.0%` Hard Code, `66.7%` CTF)
+  - `GLM-5.3-Flash` (`191 GiB`, `effort=high`): **`50.3%`** (`40.9%` STEM, `35.0%` Hard Code, **`75.0%`** CTF)
+
 ## 1× GB10 Co-Residency & Cross-Family Complementarity (Multi-Model)
 
 The results in this section are kept strictly separate from the single-pass `/v1` Pareto table above.

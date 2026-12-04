@@ -80,31 +80,58 @@
     </div>
 
     <div class="panel" style="margin-top:16px; overflow-x:auto;">
-      <h2>Planned 2&times; GB10 (<code>TP=2</code>) Candidate Queue</h2>
+      <h2>2&times; GB10 Candidate Lineup: Hosted Stock Screening &amp; Local <code>TP=2</code> Hardware Telemetry</h2>
       <div class="sub" style="margin-bottom:10px;">
-        All 2&times; GB10 benchmarks use the identical <code>bench/eval.py</code> speed-gate (greedy SHA-256 parity + <code>c=1/4/8</code>), 54-task fast sweep, and 85-task full evaluation protocol as the <a href="index.html">1&times; GB10 page</a>.
+        Stock accuracy baselines are screened on OpenRouter (<code>16K</code> cap, same 54-task suite) to focus local 2&times; GB10 GPU time on real hardware <code>speed-gate</code>, KV capacity, and non-stock variants (surgical <code>ablit-a05</code> views, <code>DFlash2</code>/<code>DSpark</code> tuning). Hosted cloud speeds are intentionally <strong>never</strong> plotted on the local 2&times; GB10 Pareto X-axis above.
       </div>
       <table>
         <thead>
           <tr>
-            <th>Model / Architecture</th>
+            <th>2&times; GB10 Model (<code>150–191 GiB</code>)</th>
             <th class="num">Weights</th>
-            <th>Serving Stack</th>
-            <th>Planned Tuning Axes</th>
+            <th class="num">Stock 54-task</th>
+            <th class="num">2026 STEM</th>
+            <th class="num">Hard Code</th>
+            <th class="num">Cybench CTF</th>
+            <th>2&times; GB10 Hardware Speed &amp; KV Headroom</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td>DeepSeek-V4-Flash-0731-NVFP4</td>
-            <td class="num">165 GiB</td>
-            <td>vLLM <code>B12X</code> (<code>sm_121a</code>) + 3-stage DSpark · FP8 KV</td>
-            <td>Stock vs surgical <code>wo_b</code> blend (<code>&alpha;=0.5</code>), DSpark draft steps, effort/temp sweep</td>
+            <td><strong><code>hy4-flash</code></strong> (MLA + sliding window)</td>
+            <td class="num">150 GiB</td>
+            <td class="num"><strong>63.4%</strong></td>
+            <td class="num">63.6%</td>
+            <td class="num"><strong>60.0%</strong></td>
+            <td class="num">66.7%</td>
+            <td>OpenRouter stock screen #1 (<code>431K</code> tok); ~<code>75 GiB</code>/Spark leaves large <code>256K+</code> KV headroom · local <code>2&times;</code> bench queued</td>
           </tr>
           <tr>
-            <td>GLM-5.3-Flash-NVFP4 (320B-A18B)</td>
+            <td><strong><code>DeepSeek-V4-Flash-0731-NVFP4</code></strong> (<code>B12X</code> + 3-stage <code>DSpark</code>)</td>
+            <td class="num">165 GiB</td>
+            <td class="num">53.4%</td>
+            <td class="num">63.6%</td>
+            <td class="num">30.0%</td>
+            <td class="num">66.7%</td>
+            <td><strong>Measured <code>TP=2</code>:</strong> <code>65.2</code> solo &middot; <code>29.2</code> c=4 &middot; <code>123.5</code> c=8 agg &middot; <code>185K</code> FP8 KV tok (<code>1.41&times;</code> @ 131K; <code>DCP=2</code> unsupported on B12X) &middot; local <code>low</code> + <code>ablit-a05</code> in progress</td>
+          </tr>
+          <tr>
+            <td><strong><code>GLM-5.3-Flash-NVFP4</code></strong> (320B-A18B + <code>DFlash2</code>)</td>
             <td class="num">191 GiB</td>
-            <td>vLLM <code>sm_121</code> + DFlash2 (<code>2.2 GiB</code>) · FP8 KV</td>
-            <td>No-spec baseline vs lossless DFlash2, stock vs surgical blend (<code>&alpha;=0.5</code>), effort/temp sweep</td>
+            <td class="num">50.3%</td>
+            <td class="num">40.9%</td>
+            <td class="num">35.0%</td>
+            <td class="num"><strong>75.0%</strong></td>
+            <td>OpenRouter stock screen (<code>9/22</code> STEM trunc @ 16K); local <code>TP=2</code> base vs <code>DFlash2</code> + <code>ablit-a05</code> queued</td>
+          </tr>
+          <tr>
+            <td><code>DeepSeek-V4.1-Flash-1017</code> (Oct 2026)</td>
+            <td class="num">~165 GiB</td>
+            <td class="num"><em>running</em></td>
+            <td class="num">—</td>
+            <td class="num">—</td>
+            <td class="num">—</td>
+            <td>OpenRouter stock screen in progress (<code>spark-vllm-b12x</code> carries native V4.1 B12X support)</td>
           </tr>
         </tbody>
       </table>
@@ -117,12 +144,12 @@
 
     window.initParetoPage({
       runs: RUNS,
-      emptyBadge: "Campaign Queued",
-      emptyChartTitle: "2× GB10 (TP=2) Pareto Campaign Queued",
-      emptyChartSubtitle: "Same speed-gate + 54-task fast + 85-task full harness as 1× GB10 · results coming next.",
+      emptyBadge: "Local TP=2 Runs Active",
+      emptyChartTitle: "2× GB10 (TP=2) Local Runs In Progress",
+      emptyChartSubtitle: "DeepSeek-V4-Flash-0731 TP=2 measured at 65.2 tok/s solo (185K FP8 KV); local 54-task suite completing now. Stock OpenRouter screens live in table below.",
       emptyInspectorTitle: "2× GB10 (TP=2) Over 200GbE ConnectX-7",
-      emptyInspectorCfg: "243 GiB unified LPDDR5X · dual-rail RoCEv2 · zero WAN/LAN egress",
-      emptyInspectorNote: "Queued behind the 1× GB10 Qwen4-35B-A3B campaign. Both pages share pareto-common.css and pareto-chart.js so styling, Pareto frontier step rendering, and inspection controls stay in sync."
+      emptyInspectorCfg: "243 GiB unified LPDDR5X · dual-rail RoCEv2 (0.36ms jumbo RTT) · UID 9900 zero-egress",
+      emptyInspectorNote: "First local TP=2 speed-gate complete (DeepSeek-V4-Flash-0731: 65.2 solo, 29.2 c=4, 123.5 c=8 agg, 185K KV tokens). Local 54-task runs will plot here automatically once finished; hosted stock screening results are shown separately below."
     });
   </script>
 </body>
