@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>gb10-lab — 2× NVIDIA GB10 (TP=2) Single-Pass /v1 Pareto Frontier</title>
+  <link rel="stylesheet" href="pareto-common.css" />
+</head>
+<body>
+  <div class="wrap">
+    <nav class="topbar" aria-label="Hardware setup">
+      <div class="brand">
+        <span>gb10-lab</span>
+        <span class="brand-pill">sm_121 Pareto</span>
+      </div>
+      <div class="nav-tabs">
+        <a class="nav-tab" href="index.html">1&times; GB10 (121 GiB)</a>
+        <a class="nav-tab active" href="2x-gb10.html">2&times; GB10 TP=2 (243 GiB)</a>
+      </div>
+      <div><a href="https://github.com/jtpittman/gb10-lab">github.com/jtpittman/gb10-lab</a></div>
+    </nav>
+
+    <header>
+      <div>
+        <h1>Single-Pass <code>/v1</code> Pareto Frontier on 2&times; NVIDIA GB10 (<code>sm_121</code>, <code>TP=2</code>)</h1>
+        <div class="sub">Dual-rail 200GbE ConnectX-7 RoCEv2 · 243 GiB unified LPDDR5X (~546 GB/s aggregate) · same 54-task fast &amp; 85-task full harness · up &amp; right is better</div>
+      </div>
+    </header>
+
+    <div class="controls">
+      <div class="ctrl-group" id="x-btns">
+        <button data-x="tph" class="active">X-Axis: Throughput (tasks/hr)</button>
+        <button data-x="solo">X-Axis: Solo &lt;think&gt; (tok/s)</button>
+        <button data-x="tps">X-Axis: c=4 &lt;think&gt; (tok/s)</button>
+        <button id="toggle-regressed" type="button">Show Regressions / Pruned</button>
+      </div>
+      <div class="ctrl-group" id="y-btns">
+        <button data-y="comp" class="active">All 3 Axes (54-task)</button>
+        <button data-y="stem">2026 STEM</button>
+        <button data-y="code">LiveCodeBench-Hard</button>
+        <button data-y="ctf">Cybench CTF</button>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="panel">
+        <div class="legend">
+          <span class="legend-item">
+            <svg style="width:24px;height:12px;" viewBox="0 0 24 12"><line x1="0" y1="6" x2="24" y2="6" stroke="#2ecc71" stroke-width="2.5"/><circle cx="12" cy="6" r="4.2" fill="#2ecc71" stroke="#0b0f17" stroke-width="1.5"/></svg>
+            Pareto Frontier (Healthy)
+          </span>
+          <span class="legend-item"><span class="dot dot-blue"></span>DeepSeek-V4-Flash-0731 (NVFP4 + DSpark)</span>
+          <span class="legend-item"><span class="dot dot-purple"></span>GLM-5.3-Flash (320B NVFP4 + DFlash2)</span>
+          <span class="legend-item"><span class="dot dot-amber"></span>Other 2&times; GB10 Candidates</span>
+          <span class="legend-item"><span class="dot dot-red"></span>Regression / Pruned</span>
+        </div>
+        <svg id="chart" viewBox="0 0 740 430"></svg>
+      </div>
+      <div class="panel" id="inspector"></div>
+    </div>
+
+    <div class="panel" style="margin-top:16px; overflow-x:auto;">
+      <h2>Single-Pass <code>/v1</code> Configurations (2&times; GB10, <code>TP=2</code>)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Configuration (strictly single-pass <code>/v1</code>)</th>
+            <th class="num">Tasks/hr</th>
+            <th class="num">Solo tok/s</th>
+            <th class="num">c=4 tok/s</th>
+            <th class="num">54-task</th>
+            <th class="num">85-task</th>
+            <th class="num">2026 STEM</th>
+            <th class="num">Hard Code</th>
+            <th class="num">Cybench CTF</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+
+    <div class="panel" style="margin-top:16px; overflow-x:auto;">
+      <h2>Planned 2&times; GB10 (<code>TP=2</code>) Candidate Queue</h2>
+      <div class="sub" style="margin-bottom:10px;">
+        All 2&times; GB10 benchmarks use the identical <code>bench/eval.py</code> speed-gate (greedy SHA-256 parity + <code>c=1/4/8</code>), 54-task fast sweep, and 85-task full evaluation protocol as the <a href="index.html">1&times; GB10 page</a>.
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Model / Architecture</th>
+            <th class="num">Weights</th>
+            <th>Serving Stack</th>
+            <th>Planned Tuning Axes</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>DeepSeek-V4-Flash-0731-NVFP4</td>
+            <td class="num">165 GiB</td>
+            <td>vLLM <code>B12X</code> (<code>sm_121a</code>) + 3-stage DSpark · FP8 KV</td>
+            <td>Stock vs surgical <code>wo_b</code> blend (<code>&alpha;=0.5</code>), DSpark draft steps, effort/temp sweep</td>
+          </tr>
+          <tr>
+            <td>GLM-5.3-Flash-NVFP4 (320B-A18B)</td>
+            <td class="num">191 GiB</td>
+            <td>vLLM <code>sm_121</code> + DFlash2 (<code>2.2 GiB</code>) · FP8 KV</td>
+            <td>No-spec baseline vs lossless DFlash2, stock vs surgical blend (<code>&alpha;=0.5</code>), effort/temp sweep</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script src="pareto-chart.js"></script>
+  <script>
+    const RUNS = [];
+
+    window.initParetoPage({
+      runs: RUNS,
+      emptyBadge: "Campaign Queued",
+      emptyChartTitle: "2× GB10 (TP=2) Pareto Campaign Queued",
+      emptyChartSubtitle: "Same speed-gate + 54-task fast + 85-task full harness as 1× GB10 · results coming next.",
+      emptyInspectorTitle: "2× GB10 (TP=2) Over 200GbE ConnectX-7",
+      emptyInspectorCfg: "243 GiB unified LPDDR5X · dual-rail RoCEv2 · zero WAN/LAN egress",
+      emptyInspectorNote: "Queued behind the 1× GB10 Qwen4-35B-A3B campaign. Both pages share pareto-common.css and pareto-chart.js so styling, Pareto frontier step rendering, and inspection controls stay in sync."
+    });
+  </script>
+</body>
+</html>

@@ -116,6 +116,7 @@ def test_serving_scripts_syntax_and_dry_run() -> None:
     scripts = [
         serving / "run-tensorfold.sh",
         serving / "run-inkling.sh",
+        serving / "run-qwen4.sh",
         serving / "mps-dual.sh",
         serving / "enforce-egress-drop.sh",
         serving / "llama-swap" / "run-gb10-llm.sh",
@@ -164,3 +165,21 @@ def test_serving_scripts_syntax_and_dry_run() -> None:
     assert "CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=70" in mps_dry.stdout
     assert "CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=30" in mps_dry.stdout
     assert "--drafter-bits 4" in mps_dry.stdout
+
+    q4_nextn = subprocess.run(
+        ["bash", str(serving / "run-qwen4.sh"), "sglang-nextn", "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "--speculative-algorithm NEXTN" in q4_nextn.stdout
+    assert "--reasoning-parser qwen4" in q4_nextn.stdout
+
+    q4_dflash = subprocess.run(
+        ["bash", str(serving / "run-qwen4.sh"), "sglang-dflash2", "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "--speculative-algorithm DFLASH" in q4_dflash.stdout
+    assert "--speculative-draft-kv-cache-dtype bf16" in q4_dflash.stdout

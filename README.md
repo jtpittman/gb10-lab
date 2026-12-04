@@ -4,7 +4,9 @@ Benchmarks, TensorFold CUDA/Zig patches, sidecar utilities, and serving configs 
 
 ![Single-pass /v1 Pareto frontier on 1x NVIDIA GB10](docs/pareto-frontier.svg)
 
-Interactive chart (hover breakdown + X/Y axis toggles): <https://jtpittman.github.io/gb10-lab/> ([`docs/index.html`](docs/index.html))
+Interactive charts (hover breakdown + X/Y axis toggles):
+- **1× GB10 (`121 GiB`):** <https://jtpittman.github.io/gb10-lab/> ([`docs/index.html`](docs/index.html))
+- **2× GB10 `TP=2` (`243 GiB`):** <https://jtpittman.github.io/gb10-lab/2x-gb10.html> ([`docs/2x-gb10.html`](docs/2x-gb10.html))
 
 ## Test system
 
@@ -14,6 +16,7 @@ Interactive chart (hover breakdown + X/Y axis toggles): <https://jtpittman.githu
   - TensorFold `v1.2.7` (`93a2e93e`) with MiaAI-Lab's `0001`–`0005` patches plus [`patches/tensorfold-v1.2.7/`](patches/tensorfold-v1.2.7/) (`0006`–`0011`)
   - TensorFold `zig-db28187` (`4144696f21e3`) for `azampatti` INT4-AutoRound
   - `vllm/vllm-openai:nightly` (`dspark` speculative decoding) and `lmsysorg/sglang:inkling-2-mini` (`DSPARK` + `mxfp8` draft head) for `Inkling-2-Mini`
+  - `lmsysorg/sglang` (`0.5.24.dev1`, FlashInfer GDN + `DFLASH` / `NEXTN`) for `Qwen4-35B-A3B-NVFP4`
   - `llama.cpp` (`sm_121` MMQ fusion) behind `llama-swap` (`v277`)
 
 ## Findings on `Qwen3.8-Flash-Next` (125B MoE, single-pass `/v1`)
@@ -70,13 +73,22 @@ All of the engine changes below verified bit-identical (`15/15` greedy token SHA
 - **`BF16` vs `4-bit + DFlash2`:** Serving `Qwen3.8-27B-BF16` (`52 GB`) hits GB10's 273 GB/s bandwidth ceiling at **`4.67 tok/s` solo** and **`17.6 tok/s` `c=8` aggregate** (`18.6×` slower solo / `16.8×` slower at `c=8` than `4-bit + DFlash2`; TensorFold also disallows external `--drafter` on BF16 checkpoints and `--drafter-bits 0` on CUDA). Note also that `--prompt-cache-disk` exits with `ProbeUnmarked` on `Qwen3.8-27B`; use RAM KV/prefix caching instead.
 - **Thinking budget & full-suite result:** Raising `--thinking-budget` from `4096` to `8192` (`effort=medium`) jumped 54-task STEM by **`+18.2 pts`** (`31.8% -> 50.0%`) and overall accuracy from `38.9%` (`108.1 tasks/hr`) to **`47.8%` (`78.5 tasks/hr`)**, dominating `effort=high` (`47.9%` at `62.4 tasks/hr`). On the full 85-task suite, `Qwen3.8-27B + DFlash2` (`tb=8192`, `medium`) scored **`35.3%` at `104.7 tasks/hr`** (`48.7 min` wall — `31.3%` STEM, `33.3%` Code, `41.2%` CTF).
 
+### 7. `Qwen4-35B-A3B-NVFP4` + `DFlash2`: `355.7 tok/s` `c=8` agg & deep-reasoning token-cap tradeoff
+
+- **`DFlash2` (`2.50×`) beats native `NEXTN` (`1.35×`) and sets #1 `c=8` aggregate on 1× GB10:** `RadixArk/Qwen4-35B-A3B-NVFP4` (`44.4 GiB` weights, experts-only NVFP4 + FP8 PLE) runs at `34.4 tok/s` solo (`158.2` `c=8` agg) without speculation, `46.4 tok/s` solo (`231.2` `c=8` agg) with native BF16 `NEXTN` MTP, and **`86.0 tok/s` solo / `77.7 tok/s` `c=4` median / `355.7 tok/s` `c=8` wall aggregate (`2,874 tok/s` cold 8K prefill)** with `RadixArk/Qwen4-35B-A3B-Dflash2` (`754 MB`, block size 8, `4.5–5.7` avg accept length). Enabling `DFLASH` with `--speculative-draft-kv-cache-dtype bf16` also keeps both target and draft KV caches in exact `bfloat16` (`719K` KV tokens, `24 GiB` host RAM still free) instead of SGLang's default `FP4_E4M3_BLOCK16` KV cache.
+- **Persist `/root/.cache/sglang` for SM121 FlashInfer autotune:** First cold boot runs FlashInfer `sm_121` autotune (`508s`); bind-mounting `/root/.cache/sglang` in [`serving/run-qwen4.sh`](serving/run-qwen4.sh) cuts warm restarts to `236–242s`.
+- **Deep-reasoning token-cap tradeoff (`12K` vs `32K`):** At the standard `12K` cap (`effort=high, temp=0.6`), `Qwen4-35B-A3B + DFlash2` lands directly on the 1× GB10 Pareto frontier at **`42.8%` and `85.9 tasks/hr`** (`50.0%` STEM, `20.0%` Code, `58.3%` CTF) — achieving **`11/12` (`91.7%`) STEM** and **`4/5` (`80.0%`) Code** precision on completed tasks, while coherently deriving past `12K` tokens (`10/22` STEM and `15/20` Code truncated, zero looping). Raising `--max-tokens 32768` jumped **2026 STEM `+9.1 pts` (`59.1%`)** and **Hard Code `+10.0 pts` (`30.0%`)**, though `8/22` STEM and `12/20` Code still hit `32K` and suite throughput halved to `41.2 tasks/hr` (`40.8%` overall with CTF variance). Lowering to `effort=low` at `12K` hurt accuracy (`32.5%` at `92.9 tasks/hr`) while still truncating `11/22` STEM and `14/20` Code.
+
 ## Benchmark numbers
 
 ### Throughput (`speed-gate`, 15 greedy prompts across solo, cold 8K prefill, `c=4`, `c=8`)
 
 | Model & engine configuration | Solo decode | Cold 8K prefill | `c=4` `<think>` med / p10 (`wall agg`) | `c=8` `<think>` med (`wall agg`) | Greedy SHA parity |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `Qwen3.8-27B-MLX-4bit` + `DFlash2` (`--drafter-bits 4 --loop-guard`) | **87.0 tok/s** | 1,331 tok/s | **86.2 / 55.9** (**214.4**) | **58.5** (**295.3**) | `15/15` vs `--no-drafts` |
+| `Qwen3.8-27B-MLX-4bit` + `DFlash2` (`--drafter-bits 4 --loop-guard`) | **87.0 tok/s** | 1,331 tok/s | **86.2 / 55.9** (**214.4**) | **58.5** (295.3) | `15/15` vs `--no-drafts` |
+| `Qwen4-35B-A3B-NVFP4` + `DFlash2` (`SGLang`, block 8, `BF16` KV) | 86.0 tok/s | 2,874 tok/s | 77.7 / **59.8** (212.4) | 56.2 (**355.7**) | — (BF16 vs FP4 KV) |
+| `Qwen4-35B-A3B-NVFP4` + `NEXTN` (`SGLang`, native MTP, `FP4` KV) | 46.4 tok/s | 1,725 tok/s | 36.8 / 35.4 (127.8) | 30.8 (231.2) | — |
+| `Qwen4-35B-A3B-NVFP4` (`SGLang`, no spec, `FP4` KV) | 34.4 tok/s | 2,030 tok/s | 29.1 / 28.9 (102.0) | 21.0 (158.2) | baseline |
 | `Qwen3.8-27B-MLX-4bit` (`--no-drafts`, BF16 KV) | 14.9 tok/s | 1,358 tok/s | 13.2 / 13.1 (51.0) | 11.6 (92.6) | baseline |
 | `Qwen3.8-27B-BF16` (`52 GB`, TensorFold) | 4.7 tok/s | 802 tok/s | 5.4 / 4.4 (17.4) | 5.0 (17.6) | — |
 | `Qwen3.8-Flash-Next` NVFP4 (`TensorFold v1.2.7` + `0007/0010/0011`) | 77.6 tok/s | 2,503 tok/s | 42.5 / 37.1 (142.0) | 31.0 (169.6) | `15/15` vs unpatched |
@@ -106,7 +118,10 @@ All of the engine changes below verified bit-identical (`15/15` greedy token SHA
 | `Inkling-2-Mini` (`SGLang`, `mxfp8` draft, `low`, `temp=0.6`) | 45.7% | 40.6% | 69.0 | 55.6 | 63.6% (**46.9% full**) | 40.0% (27.8% full) | 33.3% (47.1% full) |
 | `Flash-Next` `drowzeys` (`alpha = 1.0` full reflection) | 44.8% | 31.4% | 54.9 | 77.6 | 40.9% (28.1% full) | 35.0% (25.0% full) | 58.3% (41.2% full) |
 | `Inkling-2-Mini` (`vLLM` default `effort=medium`, `temp=1.0`) | 42.9% | — | 54.6 | 59.1 | 45.5% | 25.0% | 58.3% |
+| `Qwen4-35B-A3B-NVFP4` + `DFlash2` (`SGLang`, `effort=high`, `cap=12K`) | 42.8% | — | 85.9 | 86.0 | 50.0% | 20.0% | 58.3% |
+| `Qwen4-35B-A3B-NVFP4` + `DFlash2` (`SGLang`, `effort=high`, `cap=32K`) | 40.8% | — | 41.2 | 86.0 | 59.1% | 30.0% | 33.3% |
 | `Qwen3.8-27B` Dense + `DFlash2` (`tb=4096`, `effort=medium`) | 38.9% | — | 108.1 | 87.0 | 31.8% | 35.0% | 50.0% |
+| `Qwen4-35B-A3B-NVFP4` + `DFlash2` (`SGLang`, `effort=low`, `cap=12K`) | 32.5% | — | 92.9 | 86.0 | 40.9% | 15.0% | 41.7% |
 
 *(Note: A fresh 54-task reference capture of `Flash-Next alpha=0.5` at `temperature=0.6` scored `58.2%` [`54.5%` STEM, `45.0%` Code, `75.0%` CTF at `70.7 tasks/hr`], reflecting ~`±5 pts` single-seed variance on 20–22 task axes; that per-task JSON is used for the paired oracle and router comparisons below.)*
 
@@ -169,9 +184,13 @@ bash serving/run-tensorfold.sh ablit-a05-bf16
 bash serving/run-tensorfold.sh qwen27b-4bit
 ```
 
-### Run `Inkling-2-Mini` (`vLLM` or `SGLang`) or Co-Resident Dual-Model
+### Run `Qwen4-35B-A3B-NVFP4` (`SGLang` + `DFlash2` / `NEXTN`), `Inkling-2-Mini`, or Co-Resident Dual-Model
 
 ```bash
+# Standalone Qwen4-35B-A3B-NVFP4 (sglang-dflash2, sglang-nextn, sglang-base):
+bash serving/run-qwen4.sh sglang-dflash2 --dry-run
+bash serving/run-qwen4.sh sglang-dflash2
+
 # Standalone Inkling-2-Mini (vllm-bf16, vllm-fp8kv, sglang-mxfp8, sglang-unc):
 bash serving/run-inkling.sh vllm-bf16 --dry-run
 bash serving/run-inkling.sh sglang-mxfp8
@@ -204,10 +223,10 @@ python3 bench/eval.py suite --tier fast --base-url http://127.0.0.1:8080/v1 --ta
 
 ## Layout
 
-- `docs/` — static SVG (`pareto-frontier.svg`) and interactive chart (`index.html`)
+- `docs/` — static SVG (`pareto-frontier.svg`), shared chart assets (`pareto-common.css`, `pareto-chart.js`), and synced `1× GB10` (`index.html`) / `2× GB10` (`2x-gb10.html`) interactive charts
 - `patches/tensorfold-v1.2.7/` — patches `0006`–`0011` on top of TensorFold `v1.2.7` + MiaAI `0001`–`0005`
 - `sidecars/` — `build_qsa_blend_sidecar.py` and `build_hot_draft_vocab.py` (+ calibrated token ID lists)
-- `serving/` — standalone TensorFold & Inkling launchers, dual-model co-residency script, and `llama-swap` compose setup
+- `serving/` — standalone TensorFold, Qwen4 (`SGLang`), & Inkling launchers, dual-model co-residency script, and `llama-swap` compose setup
 - `bench/` — single-pass `eval.py` and minimal `/v1` `client.py`
 - `tests/` — unit tests for eval grading, MXFP8 quantization/blending, shell scripts, and repo/docs hygiene
 
