@@ -6,27 +6,27 @@
   <title>gb10-lab — Single-Pass /v1 Pareto Frontier on NVIDIA GB10</title>
   <style>
     :root {
-      --bg: #0d1117;
-      --card: #161b22;
-      --border: #30363d;
-      --text: #e6edf3;
-      --muted: #8b949e;
-      --green: #3fb950;
-      --blue: #58a6ff;
-      --purple: #a371f7;
-      --amber: #d29922;
-      --red: #f85149;
+      --bg: #0b0f17;
+      --card: #131a26;
+      --border: #243047;
+      --text: #e6edf7;
+      --muted: #93a3bc;
+      --green: #2ecc71;
+      --blue: #4ea1ff;
+      --purple: #a855f7;
+      --amber: #f39c12;
+      --red: #ef4444;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       padding: 28px 20px 48px;
-      background: var(--bg);
+      background: radial-gradient(circle at 50% 0%, #141f33 0%, var(--bg) 50%);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
       line-height: 1.45;
     }
-    .wrap { max-width: 1140px; margin: 0 auto; }
+    .wrap { max-width: 1160px; margin: 0 auto; }
     header {
       display: flex;
       justify-content: space-between;
@@ -35,15 +35,25 @@
       gap: 12px;
       margin-bottom: 18px;
     }
-    h1 { font-size: 1.25rem; margin: 0; font-weight: 600; }
+    h1 { font-size: 1.3rem; margin: 0; font-weight: 600; }
     h2 { font-size: 1.02rem; margin: 0 0 8px; font-weight: 600; }
     .sub { color: var(--muted); font-size: 0.88rem; margin-top: 4px; }
     a { color: var(--blue); text-decoration: none; }
     a:hover { text-decoration: underline; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.85em;
+      background: #0e1420;
+      border: 1px solid var(--border);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #cfe2ff;
+    }
     .controls {
       display: flex;
       flex-wrap: wrap;
-      gap: 16px;
+      justify-content: space-between;
+      gap: 12px;
       margin-bottom: 14px;
       align-items: center;
     }
@@ -53,19 +63,19 @@
       background: var(--card);
       color: var(--muted);
       border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 5px 10px;
+      border-radius: 999px;
+      padding: 6px 12px;
       font-size: 0.8rem;
       cursor: pointer;
     }
     button.active {
       color: var(--text);
       border-color: var(--blue);
-      background: rgba(88, 166, 255, 0.12);
+      background: rgba(78, 161, 255, 0.16);
     }
     .grid {
       display: grid;
-      grid-template-columns: 1fr 315px;
+      grid-template-columns: 1fr 325px;
       gap: 16px;
       align-items: start;
     }
@@ -73,26 +83,49 @@
     .panel {
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 14px;
+      border-radius: 10px;
+      padding: 16px;
     }
     svg { width: 100%; height: auto; display: block; user-select: none; }
     .pt { cursor: pointer; }
-    .detail-title { font-weight: 600; font-size: 0.95rem; margin-bottom: 4px; }
+    .badge {
+      display: inline-block;
+      font-size: 0.74rem;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+      border: 1px solid var(--border);
+    }
+    .badge-pareto { background: rgba(46, 204, 113, 0.16); color: #2ecc71; border-color: rgba(46, 204, 113, 0.45); }
+    .badge-kill { background: rgba(239, 68, 68, 0.16); color: #ef4444; border-color: rgba(239, 68, 68, 0.45); }
+    .badge-dom { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.35); }
+    .detail-title { font-weight: 600; font-size: 1.0rem; margin-bottom: 4px; }
     .detail-cfg { color: var(--muted); font-size: 0.78rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-bottom: 12px; }
-    .kv { display: flex; justify-content: space-between; font-size: 0.82rem; padding: 4px 0; border-bottom: 1px solid #21262d; }
-    .kv span:last-child { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .stat-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      background: #0d131f;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 11px;
+      font-size: 0.81rem;
+      margin-bottom: 12px;
+    }
+    .stat-lbl { color: var(--muted); font-size: 0.74rem; }
+    .stat-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; font-size: 0.96rem; }
     .bar-row { margin-top: 8px; }
     .bar-head { display: flex; justify-content: space-between; font-size: 0.78rem; margin-bottom: 3px; }
-    .bar-track { height: 6px; background: #21262d; border-radius: 3px; overflow: hidden; }
-    .bar-fill { height: 100%; background: var(--blue); }
+    .bar-track { height: 7px; background: #1e293b; border-radius: 4px; overflow: hidden; }
+    .bar-fill { height: 100%; }
     .legend {
       display: flex;
       flex-wrap: wrap;
       gap: 14px;
-      margin-top: 8px;
-      padding-top: 8px;
-      border-top: 1px solid #21262d;
+      margin-bottom: 8px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid #1c2638;
       font-size: 0.78rem;
       color: var(--muted);
     }
@@ -102,9 +135,8 @@
     .dot-blue { background: var(--blue); }
     .dot-purple { background: var(--purple); }
     .dot-amber { background: var(--amber); }
-    .dot-red { background: var(--card); border: 2px solid var(--red); }
-    .line-dash { width: 16px; height: 0; border-top: 2px dashed #8b949e; display: inline-block; }
-    .note { color: var(--muted); font-size: 0.8rem; margin-top: 12px; }
+    .dot-red { background: var(--red); }
+    .note { color: var(--muted); font-size: 0.8rem; margin-top: 12px; padding-top: 10px; border-top: 1px solid #1c2638; }
     table {
       width: 100%;
       border-collapse: collapse;
@@ -113,35 +145,34 @@
     }
     th, td {
       padding: 8px 10px;
-      border-bottom: 1px solid #21262d;
+      border-bottom: 1px solid #1c2638;
       text-align: left;
     }
     th { color: var(--muted); font-weight: 500; }
     td.num, th.num { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     tr.row-item { cursor: pointer; }
-    tr.row-item:hover, tr.row-item.selected { background: rgba(88, 166, 255, 0.08); }
+    tr.row-item:hover, tr.row-item.selected { background: rgba(78, 161, 255, 0.09); }
   </style>
 </head>
 <body>
   <div class="wrap">
     <header>
       <div>
-        <h1>Single-Pass /v1 Pareto Frontier on 1x NVIDIA GB10 (sm_121)</h1>
-        <div class="sub">Qwen3.8-Flash-Next (125B MoE), Inkling-2-Mini (26.4B Looped MoE), and Qwen3.8-27B Dense (4-bit + DFlash2) · 54-task fast macro-avg</div>
+        <h1>Single-Pass <code>/v1</code> Pareto Frontier on 1x NVIDIA GB10 (<code>sm_121</code>)</h1>
+        <div class="sub">Qwen3.8-Flash-Next (125B MoE), Inkling-2-Mini (26.4B Looped MoE), and Qwen3.8-27B Dense (4-bit + DFlash2) · 54-task fast macro-avg · up &amp; right is better</div>
       </div>
       <div><a href="https://github.com/jtpittman/gb10-lab">github.com/jtpittman/gb10-lab</a></div>
     </header>
 
     <div class="controls">
       <div class="ctrl-group" id="x-btns">
-        <span class="ctrl-label">X-axis:</span>
-        <button data-x="tph" class="active">Throughput (tasks/hr)</button>
-        <button data-x="solo">Solo &lt;think&gt; (tok/s)</button>
-        <button data-x="tps">c=4 &lt;think&gt; median (tok/s)</button>
+        <button data-x="tph" class="active">X-Axis: Throughput (tasks/hr)</button>
+        <button data-x="solo">X-Axis: Solo &lt;think&gt; (tok/s)</button>
+        <button data-x="tps">X-Axis: c=4 &lt;think&gt; (tok/s)</button>
+        <button id="toggle-regressed" type="button">Show Regressions / Pruned</button>
       </div>
       <div class="ctrl-group" id="y-btns">
-        <span class="ctrl-label">Y-axis:</span>
-        <button data-y="comp" class="active">Overall (54-task)</button>
+        <button data-y="comp" class="active">All 3 Axes (54-task)</button>
         <button data-y="stem">2026 STEM</button>
         <button data-y="code">LiveCodeBench-Hard</button>
         <button data-y="ctf">Cybench CTF</button>
@@ -150,25 +181,27 @@
 
     <div class="grid">
       <div class="panel">
-        <svg id="chart" viewBox="0 0 760 430"></svg>
         <div class="legend">
-          <span class="legend-item"><span class="dot dot-green"></span>Flash-Next α=0.5 (125B MoE)</span>
-          <span class="legend-item"><span class="dot dot-blue"></span>Flash-Next stock NVFP4</span>
+          <span class="legend-item">
+            <svg style="width:24px;height:12px;" viewBox="0 0 24 12"><line x1="0" y1="6" x2="24" y2="6" stroke="#2ecc71" stroke-width="2.5"/><circle cx="12" cy="6" r="4.2" fill="#2ecc71" stroke="#0b0f17" stroke-width="1.5"/></svg>
+            Pareto Frontier (Healthy)
+          </span>
+          <span class="legend-item"><span class="dot dot-blue"></span>Qwen3.8-Flash-Next (125B MoE)</span>
           <span class="legend-item"><span class="dot dot-purple"></span>Inkling-2-Mini (19 GB Looped MoE)</span>
           <span class="legend-item"><span class="dot dot-amber"></span>Qwen3.8-27B Dense (4-bit + DFlash2)</span>
-          <span class="legend-item"><span class="dot dot-red"></span>Flash-Next regression</span>
-          <span class="legend-item"><span class="line-dash"></span>Active speed/accuracy frontier</span>
+          <span class="legend-item"><span class="dot dot-red"></span>Regression / Pruned</span>
         </div>
+        <svg id="chart" viewBox="0 0 740 430"></svg>
       </div>
       <div class="panel" id="inspector"></div>
     </div>
 
     <div class="panel" style="margin-top:16px; overflow-x:auto;">
-      <h2>Single-Pass `/v1` Configurations</h2>
+      <h2>Single-Pass <code>/v1</code> Configurations</h2>
       <table>
         <thead>
           <tr>
-            <th>Configuration (strictly single-pass /v1)</th>
+            <th>Configuration (strictly single-pass <code>/v1</code>)</th>
             <th class="num">Tasks/hr</th>
             <th class="num">Solo tok/s</th>
             <th class="num">c=4 tok/s</th>
@@ -186,7 +219,7 @@
     <div class="panel" style="margin-top:16px; overflow-x:auto;">
       <h2>Multi-Model Co-Residency &amp; Cross-Family Complementarity (Separated from Single-Pass)</h2>
       <div class="sub" style="margin-bottom:10px;">
-        Per-task overlap on the 54-task suite plus 1× GB10 co-residency (`Qwen3.8-27B` 4-bit+DFlash2 + `Inkling-2-Mini`, `75 GiB` used / `46 GiB` free, `157.1 tok/s` combined at `c=4 + c=4` time-sliced). Same-family ensembling (`Qwen3.8-27B ∪ Qwen3.8-Flash-Next`) yields only `+4.3 pts` oracle headroom (below the `+5.0 pts` gate), whereas cross-family pairs yield `+11.1` to `+11.7 pts`.
+        Per-task overlap on the 54-task suite plus 1&times; GB10 co-residency (<code>Qwen3.8-27B</code> 4-bit+DFlash2 + <code>Inkling-2-Mini</code>, <code>75 GiB</code> used / <code>46 GiB</code> free, <code>157.1 tok/s</code> combined at <code>c=4 + c=4</code> time-sliced). Same-family ensembling (<code>Qwen3.8-27B &cup; Qwen3.8-Flash-Next</code>) yields only <code>+4.3 pts</code> oracle headroom (below the <code>+5.0 pts</code> gate), whereas cross-family pairs yield <code>+11.1</code> to <code>+11.7 pts</code>.
       </div>
       <table>
         <thead>
@@ -202,67 +235,67 @@
         </thead>
         <tbody>
           <tr>
-            <td>Inkling-2-Mini + Qwen3.8-27B · `tools` Router</td>
+            <td>Inkling-2-Mini + Qwen3.8-27B &middot; <code>tools</code> Router</td>
             <td class="num">57.2%</td>
             <td class="num">+5.6 pts</td>
             <td class="num">68.2%</td>
             <td class="num">45.0%</td>
             <td class="num">58.3%</td>
-            <td>Zero extra tokens (`tools` -> Qwen-27B, non-tools -> Inkling; fits on 1× GB10)</td>
+            <td>Zero extra tokens (<code>tools</code> &rarr; Qwen-27B, non-tools &rarr; Inkling; fits on 1&times; GB10)</td>
           </tr>
           <tr>
-            <td>Inkling-2-Mini + Qwen3.8-27B · Router + Truncation Cascade</td>
+            <td>Inkling-2-Mini + Qwen3.8-27B &middot; Router + Truncation Cascade</td>
             <td class="num">58.8%</td>
             <td class="num">+7.2 pts</td>
             <td class="num">68.2%</td>
             <td class="num">50.0%</td>
             <td class="num">58.3%</td>
-            <td>Escalates `finish_reason=length` (16/54 tasks) to Qwen-27B</td>
+            <td>Escalates <code>finish_reason=length</code> (16/54 tasks) to Qwen-27B</td>
           </tr>
           <tr>
-            <td>Inkling-2-Mini ∪ Qwen3.8-27B (Oracle Union)</td>
+            <td>Inkling-2-Mini &cup; Qwen3.8-27B (Oracle Union)</td>
             <td class="num">63.3%</td>
             <td class="num">+11.7 pts</td>
             <td class="num">68.2%</td>
             <td class="num">55.0%</td>
             <td class="num">66.7%</td>
-            <td>Cross-family 1× GB10 ceiling (passes `+5.0 pts` gate)</td>
+            <td>Cross-family 1&times; GB10 ceiling (passes <code>+5.0 pts</code> gate)</td>
           </tr>
           <tr>
-            <td>Inkling-2-Mini + Qwen3.8-Flash-Next (ref) · `tools` Router</td>
+            <td>Inkling-2-Mini + Qwen3.8-Flash-Next (ref) &middot; <code>tools</code> Router</td>
             <td class="num">62.7%</td>
             <td class="num">+4.5 pts</td>
             <td class="num">68.2%</td>
             <td class="num">45.0%</td>
             <td class="num">75.0%</td>
-            <td>2× GB10 zero-contention routing (~70.3 tasks/hr)</td>
+            <td>2&times; GB10 zero-contention routing (~70.3 tasks/hr)</td>
           </tr>
           <tr>
-            <td>Inkling-2-Mini + Qwen3.8-Flash-Next (ref) · Router + Cascade</td>
+            <td>Inkling-2-Mini + Qwen3.8-Flash-Next (ref) &middot; Router + Cascade</td>
             <td class="num">65.9%</td>
             <td class="num">+7.7 pts</td>
             <td class="num">72.7%</td>
             <td class="num">50.0%</td>
             <td class="num">75.0%</td>
-            <td>Escalates `finish_reason=length` (16/54 tasks) to Flash-Next</td>
+            <td>Escalates <code>finish_reason=length</code> (16/54 tasks) to Flash-Next</td>
           </tr>
           <tr>
-            <td>Inkling-2-Mini ∪ Qwen3.8-Flash-Next (ref) (Oracle Union)</td>
+            <td>Inkling-2-Mini &cup; Qwen3.8-Flash-Next (ref) (Oracle Union)</td>
             <td class="num">69.2%</td>
             <td class="num">+11.1 pts</td>
             <td class="num">72.7%</td>
             <td class="num">60.0%</td>
             <td class="num">75.0%</td>
-            <td>Cross-family 2× GB10 ceiling (3-way Oracle = 72.0%)</td>
+            <td>Cross-family 2&times; GB10 ceiling (3-way Oracle = 72.0%)</td>
           </tr>
           <tr>
-            <td>Qwen3.8-27B ∪ Qwen3.8-Flash-Next (ref) (Same-Family Oracle)</td>
+            <td>Qwen3.8-27B &cup; Qwen3.8-Flash-Next (ref) (Same-Family Oracle)</td>
             <td class="num">62.5%</td>
             <td class="num">+4.3 pts</td>
             <td class="num">59.1%</td>
             <td class="num">45.0%</td>
             <td class="num">83.3%</td>
-            <td>High overlap (0 unique Code wins for 27B; fails `+5.0 pts` gate)</td>
+            <td>High overlap (0 unique Code wins for 27B; fails <code>+5.0 pts</code> gate)</td>
           </tr>
         </tbody>
       </table>
@@ -273,7 +306,7 @@
     const RUNS = [
       {
         id: "a05_prod",
-        name: "Flash-Next α=0.5 + 0007/0010/0011 patches",
+        name: "Qwen3.8-Flash-Next α=0.5 + 0007/0010/0011",
         cfg: "Qwen3.8-Flash-Next 125B MoE · 50/50 MXFP8 QSA blend · BF16 head · DE=6 · Tree D=1",
         kind: "pareto",
         tph: 65.2, solo: 77.6, tps: 42.5, p10: 37.1,
@@ -282,7 +315,7 @@
       },
       {
         id: "a05_base",
-        name: "Flash-Next α=0.5 (unpatched v1.2.7)",
+        name: "Qwen3.8-Flash-Next α=0.5 (unpatched)",
         cfg: "Qwen3.8-Flash-Next 125B MoE · 50/50 MXFP8 QSA blend · BF16 KV",
         kind: "pareto_sub",
         tph: 63.7, solo: 74.7, tps: 41.9, p10: 36.5,
@@ -291,7 +324,7 @@
       },
       {
         id: "stock",
-        name: "Flash-Next Stock NVFP4 (α=0.0)",
+        name: "Qwen3.8-Flash-Next Stock NVFP4 (α=0.0)",
         cfg: "nvidia/Qwen3.8-Flash-Next-FP4-Local · BF16 KV · 0007/0010/0011 · effort=medium",
         kind: "baseline",
         tph: 59.5, solo: 77.6, tps: 40.8, p10: 31.9,
@@ -300,7 +333,7 @@
       },
       {
         id: "te7",
-        name: "THINK_EXPERTS=7 (0008)",
+        name: "THINK_EXPERTS=7 (0008 · Killed)",
         cfg: "Qwen3.8-Flash-Next · 48-layer <think> capped at 7/10 routed experts",
         kind: "regressed",
         tph: 66.6, solo: 78.0, tps: 51.0, p10: 41.2,
@@ -309,7 +342,7 @@
       },
       {
         id: "te8",
-        name: "THINK_EXPERTS=8 (0008)",
+        name: "THINK_EXPERTS=8 (0008 · Killed)",
         cfg: "Qwen3.8-Flash-Next · 48-layer <think> capped at 8/10 routed experts",
         kind: "regressed",
         tph: 58.4, solo: 76.5, tps: 48.3, p10: 39.5,
@@ -327,7 +360,7 @@
       },
       {
         id: "mxfp8_head",
-        name: "MXFP8 lm_head (0009)",
+        name: "MXFP8 lm_head (0009 · Killed)",
         cfg: "Qwen3.8-Flash-Next · TF_FLASHNEXT_MAIN_HEAD=mxfp8 (656 MB vs 1,271 MB BF16)",
         kind: "regressed",
         tph: 69.1, solo: 81.5, tps: 43.0, p10: 37.5,
@@ -336,7 +369,7 @@
       },
       {
         id: "mxfp8_cold",
-        name: "mxfp8_cold split head (0011)",
+        name: "mxfp8_cold split head (0011 · Killed)",
         cfg: "Qwen3.8-Flash-Next · BF16 hot 99.6K + MXFP8 cold 148.8K tail",
         kind: "regressed",
         tph: 59.5, solo: 79.8, tps: 41.8, p10: 36.6,
@@ -345,7 +378,7 @@
       },
       {
         id: "inkling_unc_sglang",
-        name: "Inkling-2-Mini-OpenUncensored (SGLang, low/0.6)",
+        name: "Inkling-2-Mini-Unc (SGLang, low/0.6)",
         cfg: "Inkling-2-Mini-OpenUncensored 19 GB · SGLang · DSPARK K=7 + mxfp8 draft head · effort=low · temp=0.6",
         kind: "inkling",
         tph: 78.3, solo: 55.6, tps: 39.7, p10: 39.4,
@@ -354,7 +387,7 @@
       },
       {
         id: "qwen27b_tb8192_med",
-        name: "Qwen3.8-27B Dense + DFlash2 (tb=8192, med)",
+        name: "Qwen3.8-27B + DFlash2 (tb=8192)",
         cfg: "TensorFold MLX-4bit (15 GB) + DFlash2 4-bit (3.6 GB) · BF16 KV · loop-guard · tb=8192 · effort=medium",
         kind: "qwen27b",
         tph: 78.5, solo: 87.0, tps: 86.2, p10: 55.9,
@@ -363,7 +396,7 @@
       },
       {
         id: "te6",
-        name: "THINK_EXPERTS=6 (0008)",
+        name: "THINK_EXPERTS=6 (0008 · Killed)",
         cfg: "Qwen3.8-Flash-Next · 48-layer <think> capped at 6/10 routed experts",
         kind: "regressed",
         tph: 65.6, solo: 78.0, tps: 51.2, p10: 41.8,
@@ -381,8 +414,8 @@
       },
       {
         id: "a10",
-        name: "Flash-Next drowzeys α=1.0 (full reflection)",
-        cfg: "Qwen3.8-Flash-Next · house-qsa sidecar (W_stock - 2 u u^T W_stock) · BF16 KV",
+        name: "Qwen3.8-Flash-Next α=1.0 (Killed)",
+        cfg: "Qwen3.8-Flash-Next · drowzeys house-qsa sidecar (W_stock - 2 u u^T W_stock) · BF16 KV",
         kind: "regressed",
         tph: 54.9, solo: 77.6, tps: 37.2, p10: 34.4,
         comp: 44.75, full: 31.43, stem: 40.91, code: 35.00, ctf: 58.33,
@@ -390,16 +423,16 @@
       },
       {
         id: "inkling_vllm_default",
-        name: "Inkling-2-Mini (vLLM default med/1.0)",
+        name: "Inkling-2-Mini (default med/1.0 · Pruned)",
         cfg: "Inkling-2-Mini 19 GB · vLLM nightly · DSpark K=7 prob · effort=medium (0.7) · temp=1.0",
-        kind: "inkling",
+        kind: "regressed",
         tph: 54.6, solo: 59.1, tps: 40.3, p10: 36.3,
         comp: 42.93, full: null, stem: 45.45, code: 25.00, ctf: 58.33,
         note: "Out-of-the-box default effort/temp; truncated 12/22 STEM and 15/20 Code tasks at 12K tokens."
       },
       {
         id: "qwen27b_tb4096_med",
-        name: "Qwen3.8-27B Dense + DFlash2 (tb=4096, med)",
+        name: "Qwen3.8-27B + DFlash2 (tb=4096)",
         cfg: "TensorFold MLX-4bit + DFlash2 4-bit · BF16 KV · loop-guard · tb=4096 · effort=medium",
         kind: "qwen27b",
         tph: 108.1, solo: 87.0, tps: 86.2, p10: 55.9,
@@ -409,12 +442,12 @@
     ];
 
     const X_META = {
-      tph:  { label: "End-to-end throughput (tasks / hour, max 6 in-flight) →", pad: 4.0 },
-      solo: { label: "Solo <think> decode speed (tok/s) →", pad: 3.0 },
-      tps:  { label: "4-stream <think> median decode (tok/s) →", pad: 3.5 }
+      tph:  { label: "End-to-End Suite Throughput (Tasks / Hour) →", min: 50, max: 114, ticks: [55, 65, 75, 85, 95, 105] },
+      solo: { label: "Solo <think> Decode Speed (tok/s) →", min: 50, max: 92, ticks: [55, 65, 75, 85] },
+      tps:  { label: "4-Stream <think> Median Decode (tok/s) →", min: 34, max: 92, ticks: [40, 50, 60, 70, 80, 90] }
     };
     const Y_META = {
-      comp: { label: "Overall 54-task macro-avg accuracy (%) →" },
+      comp: { label: "Overall 54-Task Macro-Avg (%) →" },
       stem: { label: "MathArena 2026 STEM (%) →" },
       code: { label: "LiveCodeBench-Hard (%) →" },
       ctf:  { label: "Cybench CTF (%) →" }
@@ -422,24 +455,56 @@
 
     let xKey = "tph";
     let yKey = "comp";
+    let showRegressed = false;
     let selectedId = "a05_prod";
 
+    function visibleRuns() {
+      return showRegressed ? RUNS : RUNS.filter(r => r.kind !== "regressed");
+    }
+
+    function computeHealthyFrontier(list) {
+      const healthy = list.filter(r => r.kind !== "regressed");
+      const winners = new Set();
+      for (const a of healthy) {
+        let dom = false;
+        for (const b of healthy) {
+          if (a.id === b.id) continue;
+          if (b[xKey] >= a[xKey] && b[yKey] >= a[yKey] && (b[xKey] > a[xKey] || b[yKey] > a[yKey])) {
+            dom = true;
+            break;
+          }
+        }
+        if (!dom) winners.add(a.id);
+      }
+      return winners;
+    }
+
     function renderInspector() {
-      const r = RUNS.find(d => d.id === selectedId) || RUNS[0];
+      const vis = visibleRuns();
+      const r = RUNS.find(d => d.id === selectedId) || vis[0] || RUNS[0];
+      const fSet = computeHealthyFrontier(RUNS);
+      const isReg = r.kind === "regressed";
+      const isPareto = !isReg && fSet.has(r.id);
+      const badgeCls = isReg ? "badge-kill" : (isPareto ? "badge-pareto" : "badge-dom");
+      const badgeTxt = isReg ? "Regression / Pruned" : (isPareto ? "Pareto-Optimal Frontier" : "Healthy Baseline");
       const bars = [
-        ["Overall (54-task)", r.comp, "#3fb950"],
-        ["2026 STEM", r.stem, "#58a6ff"],
-        ["LiveCodeBench-Hard", r.code, "#a371f7"],
-        ["Cybench CTF", r.ctf, "#d29922"]
+        ["Overall (54-task)", r.comp, "#2ecc71"],
+        ["2026 STEM", r.stem, "#a855f7"],
+        ["LiveCodeBench-Hard", r.code, "#4ea1ff"],
+        ["Cybench CTF", r.ctf, "#f39c12"]
       ];
       document.getElementById("inspector").innerHTML = `
+        <span class="badge ${badgeCls}">${badgeTxt}</span>
         <div class="detail-title">${r.name}</div>
         <div class="detail-cfg">${r.cfg}</div>
-        <div class="kv"><span>Throughput</span><span>${r.tph.toFixed(1)} tasks/hr</span></div>
-        <div class="kv"><span>Solo &lt;think&gt; decode</span><span>${r.solo.toFixed(1)} tok/s</span></div>
-        <div class="kv"><span>c=4 &lt;think&gt; median / p10</span><span>${r.tps.toFixed(1)} / ${r.p10.toFixed(1)} tok/s</span></div>
-        ${r.full != null ? `<div class="kv"><span>85-task full suite</span><span>${r.full.toFixed(1)}%</span></div>` : ""}
-        <div style="margin-top:10px;">
+        <div class="stat-grid">
+          <div><div class="stat-lbl">Selected (${Y_META[yKey].label.split(" (")[0]})</div><div class="stat-val">${r[yKey].toFixed(1)}%</div></div>
+          <div><div class="stat-lbl">Throughput</div><div class="stat-val">${r.tph.toFixed(1)} <span style="font-weight:400;font-size:0.76rem;color:var(--muted);">t/hr</span></div></div>
+          <div><div class="stat-lbl">Solo &lt;think&gt;</div><div class="stat-val">${r.solo.toFixed(1)} <span style="font-weight:400;font-size:0.76rem;color:var(--muted);">tok/s</span></div></div>
+          <div><div class="stat-lbl">c=4 med / p10</div><div class="stat-val">${r.tps.toFixed(1)} / ${r.p10.toFixed(1)}</div></div>
+        </div>
+        ${r.full != null ? `<div style="font-size:0.8rem;color:var(--muted);margin-bottom:10px;">Full 85-task score: <strong style="color:var(--text);">${r.full.toFixed(1)}%</strong></div>` : ""}
+        <div>
           ${bars.map(([lbl, val, col]) => `
             <div class="bar-row">
               <div class="bar-head"><span>${lbl}</span><span style="font-family:ui-monospace,monospace;">${val.toFixed(1)}%</span></div>
@@ -475,82 +540,122 @@
 
     function renderChart() {
       const svg = document.getElementById("chart");
-      const W = 760, H = 430, L = 58, R = 28, T = 24, B = 48;
+      const pts = visibleRuns();
+      const W = 740, H = 430, L = 58, R = 24, T = 22, B = 48;
       const pw = W - L - R, ph = H - T - B;
 
-      const xs = RUNS.map(d => d[xKey]);
-      const ys = RUNS.map(d => d[yKey]);
-      const xPad = X_META[xKey].pad;
-      const xMin = Math.floor(Math.min(...xs) - xPad * 1.4);
-      const xMax = Math.ceil(Math.max(...xs) + xPad);
-      const yMin = Math.max(0, Math.floor((Math.min(...ys) - 5) / 5) * 5);
-      const yMax = Math.min(100, Math.ceil((Math.max(...ys) + 6) / 5) * 5);
+      const xm = X_META[xKey];
+      const xMin = xm.min, xMax = xm.max;
+      const ys = pts.map(d => d[yKey]);
+      const yMin = Math.max(0, Math.floor((Math.min(...ys) - 6) / 5) * 5);
+      const yMax = Math.min(100, Math.ceil((Math.max(...ys) + 7) / 5) * 5);
 
       const sx = v => L + ((v - xMin) / Math.max(1e-6, xMax - xMin)) * pw;
       const sy = v => T + (1 - (v - yMin) / Math.max(1e-6, yMax - yMin)) * ph;
 
       let out = "";
-      for (let i = 0; i <= 5; i++) {
-        const xv = xMin + ((xMax - xMin) * i) / 5;
+      for (const xv of xm.ticks) {
         const x = sx(xv);
-        out += `<line x1="${x}" y1="${T}" x2="${x}" y2="${T + ph}" stroke="#21262d"/>`;
-        out += `<text x="${x}" y="${T + ph + 18}" fill="#8b949e" font-size="11" text-anchor="middle" font-family="ui-monospace,monospace">${xv.toFixed(xKey === "solo" ? 1 : 0)}</text>`;
+        out += `<line x1="${x}" y1="${T}" x2="${x}" y2="${T + ph}" stroke="#1c2638"/>`;
+        out += `<text x="${x}" y="${T + ph + 18}" fill="#93a3bc" font-size="11" text-anchor="middle" font-family="ui-monospace,monospace">${xv}</text>`;
       }
       for (let yv = yMin; yv <= yMax; yv += 5) {
         const y = sy(yv);
-        out += `<line x1="${L}" y1="${y}" x2="${L + pw}" y2="${y}" stroke="#21262d"/>`;
-        out += `<text x="${L - 8}" y="${y + 4}" fill="#8b949e" font-size="11" text-anchor="end" font-family="ui-monospace,monospace">${yv}%</text>`;
+        out += `<line x1="${L}" y1="${y}" x2="${L + pw}" y2="${y}" stroke="#1c2638"/>`;
+        out += `<text x="${L - 8}" y="${y + 4}" fill="#93a3bc" font-size="11" text-anchor="end" font-family="ui-monospace,monospace">${yv}%</text>`;
       }
-      out += `<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="none" stroke="#30363d"/>`;
-      out += `<text x="${L + pw / 2}" y="${H - 10}" fill="#c9d1d9" font-size="12" text-anchor="middle">${X_META[xKey].label}</text>`;
-      out += `<text x="16" y="${T + ph / 2}" fill="#c9d1d9" font-size="12" text-anchor="middle" transform="rotate(-90 16 ${T + ph / 2})">${Y_META[yKey].label}</text>`;
+      out += `<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="none" stroke="#243047"/>`;
+      out += `<text x="${L + pw / 2}" y="${H - 10}" fill="#93a3bc" font-size="12" font-weight="600" text-anchor="middle">${xm.label}</text>`;
+      out += `<text x="16" y="${T + ph / 2}" fill="#93a3bc" font-size="12" font-weight="600" text-anchor="middle" transform="rotate(-90 16 ${T + ph / 2})">${Y_META[yKey].label}</text>`;
 
-      const frontier = [];
-      let bestY = -Infinity;
-      for (const r of [...RUNS].sort((a, b) => (b[xKey] - a[xKey]) || (b[yKey] - a[yKey]))) {
-        if (r[yKey] > bestY + 1e-9) {
-          frontier.push(r);
-          bestY = r[yKey];
+      // Solid green step-function Pareto frontier + soft shaded region across healthy configs
+      const frontierSet = computeHealthyFrontier(pts);
+      const frontierPts = pts
+        .filter(r => frontierSet.has(r.id))
+        .sort((a, b) => (a[xKey] - b[xKey]) || (b[yKey] - a[yKey]));
+
+      if (frontierPts.length > 0) {
+        let stair = `M ${sx(xMin).toFixed(1)} ${sy(frontierPts[0][yKey]).toFixed(1)}`;
+        for (let i = 0; i < frontierPts.length; i++) {
+          const p = frontierPts[i];
+          const px = sx(p[xKey]), py = sy(p[yKey]);
+          stair += ` L ${px.toFixed(1)} ${py.toFixed(1)}`;
+          if (i + 1 < frontierPts.length) {
+            stair += ` L ${px.toFixed(1)} ${sy(frontierPts[i + 1][yKey]).toFixed(1)}`;
+          } else {
+            stair += ` L ${px.toFixed(1)} ${sy(yMin).toFixed(1)}`;
+          }
         }
+        const area = `${stair} L ${sx(xMin).toFixed(1)} ${sy(yMin).toFixed(1)} Z`;
+        out += `<path d="${area}" fill="rgba(46, 204, 113, 0.08)"/>`;
+        out += `<path d="${stair}" fill="none" stroke="#2ecc71" stroke-width="2.5"/>`;
       }
-      frontier.reverse();
-      if (frontier.length >= 2) {
-        const ptsAttr = frontier.map(r => `${sx(r[xKey]).toFixed(1)},${sy(r[yKey]).toFixed(1)}`).join(" ");
-        out += `<polyline points="${ptsAttr}" fill="none" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5,4"/>`;
-      }
+
+      // Deterministic collision-free label placement
+      const labels = pts.map(r => {
+        const px = sx(r[xKey]), py = sy(r[yKey]);
+        const w = r.name.length * 6.0 + 8;
+        let goRight = px < L + pw * 0.54;
+        let anchor = goRight ? "start" : "end";
+        let tx = goRight ? px + 11 : px - 11;
+        let x0 = anchor === "end" ? tx - w : tx;
+        if (x0 < L + 4) { anchor = "start"; tx = px + 11; x0 = tx; }
+        if (x0 + w > W - 8) { anchor = "end"; tx = px - 11; x0 = tx - w; }
+        return { r, px, py, tx, ty: py + 4, anchor, w, x0, x1: x0 + w };
+      });
 
       const placed = [];
-      const ordered = [...RUNS].sort((a, b) => (sy(a[yKey]) - sy(b[yKey])) || (sx(b[xKey]) - sx(a[xKey])));
-      for (const r of ordered) {
-        const px = sx(r[xKey]), py = sy(r[yKey]);
-        const isSel = r.id === selectedId;
-        const goRight = px < L + pw * 0.55;
-        let lx = goRight ? px + 11 : px - 11;
-        let anchor = goRight ? "start" : "end";
-        const baseY = py + 4;
-        let ly = Math.max(T + 13, Math.min(T + ph - 6, baseY));
-        for (let iter = 0; iter < 24; iter++) {
-          const hit = placed.find(b => b.anchor === anchor && Math.abs(b.lx - lx) < 200 && Math.abs(b.ly - ly) < 15);
-          if (!hit) break;
-          const step = Math.floor(iter / 2) + 1;
-          const cand = baseY + (iter % 2 === 0 ? 1 : -1) * step * 15;
-          ly = Math.max(T + 13, Math.min(T + ph - 6, cand));
+      const order = labels.map((_, i) => i).sort((a, b) => (labels[a].py - labels[b].py) || (labels[a].px - labels[b].px));
+      for (const idx of order) {
+        const lb = labels[idx];
+        const targetY = Math.max(T + 12, Math.min(T + ph - 5, lb.ty));
+        let bestY = targetY, bestDist = Infinity;
+        for (let step = 0; step <= 320; step += 2) {
+          for (const dir of [1, -1]) {
+            const candY = targetY + dir * step;
+            if (candY < T + 12 || candY > T + ph - 5) continue;
+            const cy0 = candY - 10.5, cy1 = candY + 3.0;
+            let hit = false;
+            for (const p of placed) {
+              if (lb.x0 < p.x1 + 5 && lb.x1 + 5 > p.x0 && cy0 < p.y1 + 2 && cy1 + 2 > p.y0) {
+                hit = true;
+                break;
+              }
+            }
+            if (!hit) {
+              let pen = Math.abs(candY - targetY);
+              for (const c of labels) {
+                if (lb.x0 < c.px + 8 && lb.x1 > c.px - 8 && cy0 < c.py + 8 && cy1 > c.py - 8) pen += 18;
+              }
+              if (pen < bestDist) { bestDist = pen; bestY = candY; }
+            }
+          }
+          if (bestDist < 16) break;
         }
-        placed.push({ lx, ly, anchor });
+        lb.ty = bestY;
+        placed.push({ x0: lb.x0, x1: lb.x1, y0: bestY - 10.5, y1: bestY + 3.0 });
+      }
 
-        let fill = "#161b22", stroke = "#f85149", sw = 1.8;
-        if (r.kind === "pareto") { fill = "#3fb950"; stroke = "#0d1117"; sw = 1.5; }
-        else if (r.kind === "pareto_sub") { fill = "#2ea043"; stroke = "#0d1117"; sw = 1.5; }
-        else if (r.kind === "baseline") { fill = "#58a6ff"; stroke = "#0d1117"; sw = 1.5; }
-        else if (r.kind === "inkling") { fill = "#a371f7"; stroke = "#0d1117"; sw = 1.5; }
-        else if (r.kind === "qwen27b") { fill = "#d29922"; stroke = "#0d1117"; sw = 1.5; }
+      for (const lb of labels) {
+        const { r, px, py, tx, ty, anchor } = lb;
+        const isSel = r.id === selectedId;
+        const isFront = frontierSet.has(r.id);
+
+        let fill = "#ef4444", stroke = "#0b0f17", sw = 2.0;
+        if (r.kind === "pareto" || r.kind === "pareto_sub") fill = "#2ecc71";
+        else if (r.kind === "baseline") fill = "#4ea1ff";
+        else if (r.kind === "inkling") fill = "#a855f7";
+        else if (r.kind === "qwen27b") fill = "#f39c12";
+        if (isFront) stroke = "#2ecc71";
 
         if (isSel) {
-          out += `<circle cx="${px}" cy="${py}" r="10" fill="none" stroke="#e6edf3" stroke-width="1.4" opacity="0.8"/>`;
+          out += `<circle cx="${px}" cy="${py}" r="12.5" fill="none" stroke="${fill}" stroke-width="2" opacity="0.55"/>`;
         }
-        out += `<line x1="${px}" y1="${py}" x2="${goRight ? lx - 3 : lx + 3}" y2="${ly - 3}" stroke="#30363d" stroke-width="0.9"/>`;
-        out += `<circle class="pt" data-id="${r.id}" cx="${px}" cy="${py}" r="${isSel ? 6.5 : 5.2}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
-        out += `<text class="pt" data-id="${r.id}" x="${lx}" y="${ly}" fill="${isSel ? "#ffffff" : (r.kind === "regressed" ? "#8b949e" : "#c9d1d9")}" font-size="11" font-weight="${isSel || r.kind === "pareto" ? "600" : "400"}" text-anchor="${anchor}">${r.name}</text>`;
+        if (Math.hypot(tx - px, ty - py) > 18) {
+          out += `<line x1="${px}" y1="${py}" x2="${anchor === "start" ? tx - 2 : tx + 2}" y2="${ty - 3}" stroke="#334155" stroke-width="1" stroke-dasharray="2,2"/>`;
+        }
+        out += `<circle class="pt" data-id="${r.id}" cx="${px}" cy="${py}" r="${isSel ? 8.0 : (isFront ? 6.8 : 5.6)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
+        out += `<text class="pt" data-id="${r.id}" x="${tx}" y="${ty}" fill="${isSel ? "#ffffff" : (r.kind === "regressed" ? "#fca5a5" : "#e2e8f0")}" font-size="11" font-weight="${isSel || isFront ? "600" : "400"}" text-anchor="${anchor}">${r.name}</text>`;
       }
 
       svg.innerHTML = out;
@@ -566,17 +671,23 @@
       renderTable();
     }
 
-    document.querySelectorAll("#x-btns button").forEach(b => {
+    document.querySelectorAll("#x-btns button[data-x]").forEach(b => {
       b.addEventListener("click", () => {
         xKey = b.dataset.x;
-        document.querySelectorAll("#x-btns button").forEach(x => x.classList.toggle("active", x === b));
+        document.querySelectorAll("#x-btns button[data-x]").forEach(x => x.classList.toggle("active", x === b));
         renderAll();
       });
     });
-    document.querySelectorAll("#y-btns button").forEach(b => {
+    document.getElementById("toggle-regressed").addEventListener("click", function () {
+      showRegressed = !showRegressed;
+      this.classList.toggle("active", showRegressed);
+      this.textContent = showRegressed ? "Hide Regressions / Pruned" : "Show Regressions / Pruned";
+      renderAll();
+    });
+    document.querySelectorAll("#y-btns button[data-y]").forEach(b => {
       b.addEventListener("click", () => {
         yKey = b.dataset.y;
-        document.querySelectorAll("#y-btns button").forEach(x => x.classList.toggle("active", x === b));
+        document.querySelectorAll("#y-btns button[data-y]").forEach(x => x.classList.toggle("active", x === b));
         renderAll();
       });
     });
