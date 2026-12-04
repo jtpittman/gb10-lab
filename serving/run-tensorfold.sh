@@ -10,6 +10,7 @@
 #   ablit-bf16       drowzeys alpha=1.0 sidecar + BF16 paged KV
 #   nvfp4-fp8        Baseline FP8 KV configuration (for comparison)
 #   int4-bf16        azampatti INT4-AutoRound (requires zig-db28187 image)
+#   qwen27b-4bit     Qwen3.8-27B MLX-4bit + DFlash2 4-bit drafter + BF16 KV + loop-guard
 
 set -euo pipefail
 
@@ -98,6 +99,20 @@ case "$PROFILE" in
     USE_DISK_CACHE=0
     RAM_PROMPT_CACHE_GIB="${PROMPT_CACHE_GIB:-16}"
     ;;
+  qwen27b-4bit)
+    Q27_DIR="$HF_CACHE/hub/models--TensorFold--Qwen3.8-27B-MLX-4bit"
+    Q27_REV="$(cat "$Q27_DIR/refs/main" 2>/dev/null || ls -1 "$Q27_DIR/snapshots" 2>/dev/null | head -1 || echo main)"
+    DF2_DIR="$HF_CACHE/hub/models--z-lab--Qwen3.8-27B-DFlash2"
+    DF2_REV="$(cat "$DF2_DIR/refs/main" 2>/dev/null || ls -1 "$DF2_DIR/snapshots" 2>/dev/null | head -1 || echo main)"
+    MODEL_SUB="hub/models--TensorFold--Qwen3.8-27B-MLX-4bit/snapshots/${Q27_REV}"
+    DRAFTER_SUB="hub/models--z-lab--Qwen3.8-27B-DFlash2/snapshots/${DF2_REV}"
+    SERVED_NAME="Qwen3.8-27B"
+    ALIAS_NAME="Qwen3.8-27B"
+    CONTEXT="${CONTEXT_Q27:-131072}"
+    MAX_TOKENS="${MAX_TOKENS_Q27:-16384}"
+    USE_DISK_CACHE=0
+    USE_LOOP_GUARD=1
+    ;;
   *)
     echo "Unknown profile: $PROFILE" >&2
     exit 64
@@ -107,7 +122,7 @@ esac
 SERVE_ARGS=(
   serve "/hf-cache/${MODEL_SUB}"
   --name "$SERVED_NAME"
-  --alias "Qwen3.8-Flash-Next"
+  --alias "${ALIAS_NAME:-Qwen3.8-Flash-Next}"
   --host 0.0.0.0
   --port "$PORT"
   --context "$CONTEXT"
@@ -120,6 +135,9 @@ SERVE_ARGS=(
   --thinking
   --no-update-check
 )
+
+[[ -z "${DRAFTER_SUB:-}" ]] || SERVE_ARGS+=(--drafter "/hf-cache/${DRAFTER_SUB}" --drafter-bits "${DRAFTER_BITS:-4}")
+[[ "${USE_LOOP_GUARD:-0}" != "1" ]] || SERVE_ARGS+=(--loop-guard)
 
 [[ -z "${RAM_PROMPT_CACHE_GIB:-}" ]] || SERVE_ARGS+=(--prompt-cache-gib "$RAM_PROMPT_CACHE_GIB")
 [[ "$USE_DECODE_SHARE" != "1" ]] || SERVE_ARGS+=(--decode-share "${DECODE_SHARE:-0.5}")

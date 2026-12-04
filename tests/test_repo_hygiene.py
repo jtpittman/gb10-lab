@@ -85,11 +85,11 @@ def test_docs_charts_and_readme_stay_in_sync() -> None:
     # Parse (tph, comp) pairs from RUNS in docs/index.html and verify SVG coordinates + README table presence
     tph_vals = [float(m) for m in re.findall(r"\btph:\s*([0-9.]+)", html_text)]
     comp_vals = [float(m) for m in re.findall(r"\bcomp:\s*([0-9.]+)", html_text)]
-    assert len(tph_vals) == len(comp_vals) == len(circles) and len(circles) >= 9
+    assert len(tph_vals) == len(comp_vals) == len(circles) and len(circles) >= 15
 
     for tph, comp in zip(tph_vals, comp_vals):
-        exp_x = 64.0 + ((tph - 48.0) / 24.0) * 748.0
-        exp_y = 66.0 + ((72.0 - comp) / 30.0) * 340.0
+        exp_x = 64.0 + ((tph - 48.0) / 66.0) * 764.0
+        exp_y = 66.0 + ((72.0 - comp) / 37.0) * 354.0
         assert any(abs(cx - exp_x) < 0.25 and abs(cy - exp_y) < 0.25 for cx, cy in circles), (
             f"Missing SVG circle for (tph={tph}, comp={comp}) expected near ({exp_x:.1f}, {exp_y:.1f})"
         )

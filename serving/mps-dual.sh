@@ -2,8 +2,15 @@
 # Run two co-resident inference containers on a single GB10 under NVIDIA CUDA MPS
 # (default 70% / 30% active thread split, disjoint Cortex-X925 cores).
 #
+# Note on CUDA Forward Compatibility:
+#   Containers running CUDA 13.3 forward-compat (e.g., nvcr.io/nvidia/pytorch:26.07-py3
+#   on a 580.x CUDA 13.0 host driver) cannot speak to the older host MPS RPC daemon
+#   (CUDA_ERROR_MPS_RPC_FAILURE / status 806). Set NO_MPS=1 to run time-sliced
+#   co-residency until the host driver matches the container CUDA major/minor.
+#
 # Usage:
 #   ./mps-dual.sh start [gemma26b|qwen27b|gemma31b] [inkling-unc|inkling|qwen27b] [--dry-run]
+#   NO_MPS=1 ./mps-dual.sh start qwen27b inkling [--dry-run]
 #   ./mps-dual.sh stop
 
 set -euo pipefail
@@ -44,8 +51,24 @@ fi
 
 PRIMARY_MPS_PCT="${PRIMARY_MPS_PCT:-70}"
 PEER_MPS_PCT="${PEER_MPS_PCT:-30}"
+NO_MPS="${NO_MPS:-0}"
 PRIMARY_PORT="${PRIMARY_PORT:-8080}"
 PEER_PORT="${PEER_PORT:-8000}"
+
+PRI_MPS_ARGS=()
+PEER_MPS_ARGS=()
+if [[ "$NO_MPS" != "1" ]]; then
+  PRI_MPS_ARGS=(
+    -e CUDA_MPS_PIPE_DIRECTORY="$MPS_PIPE_DIR"
+    -e CUDA_MPS_ACTIVE_THREAD_PERCENTAGE="$PRIMARY_MPS_PCT"
+    -v "${MPS_PIPE_DIR}:${MPS_PIPE_DIR}"
+  )
+  PEER_MPS_ARGS=(
+    -e CUDA_MPS_PIPE_DIRECTORY="$MPS_PIPE_DIR"
+    -e CUDA_MPS_ACTIVE_THREAD_PERCENTAGE="$PEER_MPS_PCT"
+    -v "${MPS_PIPE_DIR}:${MPS_PIPE_DIR}"
+  )
+fi
 
 HF_CACHE="${HF_CACHE:-$HOME/.cache/huggingface}"
 MODELS_DIR="${MODELS_DIR:-$HOME/models}"
@@ -129,6 +152,8 @@ case "$PRIMARY_KIND" in
   qwen27b)
     Q27_DIR="$HF_CACHE/hub/models--TensorFold--Qwen3.8-27B-MLX-4bit"
     Q27_REV="$(cat "$Q27_DIR/refs/main" 2>/dev/null || ls -1 "$Q27_DIR/snapshots" 2>/dev/null | head -1 || echo main)"
+    DF2_DIR="$HF_CACHE/hub/models--z-lab--Qwen3.8-27B-DFlash2"
+    DF2_REV="$(cat "$DF2_DIR/refs/main" 2>/dev/null || ls -1 "$DF2_DIR/snapshots" 2>/dev/null | head -1 || echo main)"
     PRI_CMD=(
       docker run -d --name mps-primary
       --gpus all --ipc=host
@@ -138,17 +163,19 @@ case "$PRIMARY_KIND" in
       "${PRI_PORTS[@]}"
       -e HF_HUB_OFFLINE=1
       -e TENSORFOLD_NO_UPDATE_CHECK=1
-      -e TENSORFOLD_MEMORY_RESERVE_GIB=45
-      -e CUDA_MPS_PIPE_DIRECTORY="$MPS_PIPE_DIR"
-      -e CUDA_MPS_ACTIVE_THREAD_PERCENTAGE="$PRIMARY_MPS_PCT"
-      -v "${MPS_PIPE_DIR}:${MPS_PIPE_DIR}"
+      -e TENSORFOLD_NO_LIVE=1
+      -e TENSORFOLD_MEMORY_RESERVE_GIB="${Q27_RESERVE_GIB:-55}"
+      "${PRI_MPS_ARGS[@]}"
       -v "${HF_CACHE}:/root/.cache/huggingface:ro"
       -v "$HOME/.cache/tensorfold-q27:/cache"
       "${TF_IMAGE:-tensorfold-qwen38:v1.2.7-split-head}"
       tensorfold-native serve "/root/.cache/huggingface/hub/models--TensorFold--Qwen3.8-27B-MLX-4bit/snapshots/${Q27_REV}"
       --name Qwen3.8-27B --host 0.0.0.0 --port "$PRIMARY_PORT"
-      --context 131072 --parallel 4 --max-tokens 16384
-      --temperature 0.6 --thinking --thinking-budget 2048 --decode-share 0.5 --no-update-check
+      --context 65536 --parallel 4 --max-tokens 16384
+      --kv-cache bf16 --temperature 0.6 --top-p 0.95 --top-k 20
+      --drafter "/root/.cache/huggingface/hub/models--z-lab--Qwen3.8-27B-DFlash2/snapshots/${DF2_REV}"
+      --drafter-bits 4 --loop-guard
+      --thinking --thinking-budget 8192 --reasoning-effort medium --decode-share 0.5 --no-update-check
     )
     ;;
   *)
@@ -178,18 +205,16 @@ case "$PEER_KIND" in
       -e HF_HUB_OFFLINE=1
       -e TORCHINDUCTOR_CACHE_DIR=/root/.cache/vllm/inductor
       -e TRITON_CACHE_DIR=/root/.cache/vllm/triton
-      -e CUDA_MPS_PIPE_DIRECTORY="$MPS_PIPE_DIR"
-      -e CUDA_MPS_ACTIVE_THREAD_PERCENTAGE="$PEER_MPS_PCT"
-      -v "${MPS_PIPE_DIR}:${MPS_PIPE_DIR}"
+      "${PEER_MPS_ARGS[@]}"
       -v "${MODELS_DIR}:/models:ro"
       -v "$HOME/.cache/vllm-mps:/root/.cache/vllm"
       vllm/vllm-openai:nightly "$INK_PATH"
       --served-model-name "$PEER_LABEL"
       --host 0.0.0.0 --port "$PEER_PORT"
       --tensor-parallel-size 1
-      --max-model-len 131072
+      --max-model-len 65536
       --max-num-seqs 4
-      --gpu-memory-utilization 0.28
+      --gpu-memory-utilization 0.30
       --reasoning-parser inkling
       --enable-auto-tool-choice --tool-call-parser inkling
       --speculative-config '{"method":"dspark","num_speculative_tokens":7,"draft_sample_method":"probabilistic"}'
@@ -239,8 +264,10 @@ mkdir -p "$MPS_PIPE_DIR" "$MPS_LOG_DIR" "$HOME/.cache/vllm-mps" "$HOME/.cache/te
 chmod 0777 "$MPS_PIPE_DIR" "$MPS_LOG_DIR" "$HOME/.cache/vllm-mps" "$HOME/.cache/tensorfold-q27"
 stop_mps
 
-CUDA_VISIBLE_DEVICES=0 CUDA_MPS_PIPE_DIRECTORY="$MPS_PIPE_DIR" CUDA_MPS_LOG_DIRECTORY="$MPS_LOG_DIR" \
-  nvidia-cuda-mps-control -d
+if [[ "$NO_MPS" != "1" ]]; then
+  CUDA_VISIBLE_DEVICES=0 CUDA_MPS_PIPE_DIRECTORY="$MPS_PIPE_DIR" CUDA_MPS_LOG_DIRECTORY="$MPS_LOG_DIR" \
+    nvidia-cuda-mps-control -d
+fi
 
 if ! docker network inspect "$NETWORK_NAME" >/dev/null 2>&1; then
   docker network create \

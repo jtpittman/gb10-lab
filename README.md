@@ -2,22 +2,23 @@
 
 Benchmarks, TensorFold CUDA/Zig patches, sidecar utilities, and serving configs for general-purpose `/v1/chat/completions` inference on NVIDIA GB10 (`sm_121` — DGX Spark, Acer Veriton GN100, ASUS GX10, Lenovo PGX, etc.).
 
-![Single-pass /v1 Qwen3.8-Flash-Next configs on 1x NVIDIA GB10](docs/pareto-frontier.svg)
+![Single-pass /v1 Pareto frontier on 1x NVIDIA GB10](docs/pareto-frontier.svg)
 
 Interactive chart (hover breakdown + X/Y axis toggles): <https://jtpittman.github.io/gb10-lab/> ([`docs/index.html`](docs/index.html))
 
 ## Test system
 
 - Hardware: Acer Veriton GN100 (1x NVIDIA GB10 `sm_121`, 121.6 GiB unified LPDDR5X at 273 GB/s; 10x Cortex-X925 + 10x Cortex-A725)
-- OS / driver: Ubuntu 24.04 `aarch64`, Linux `7.0.0-1025-nvidia`, driver `580.178.04`, container base `nvcr.io/nvidia/pytorch:26.07-py3` (CUDA 13.3 forward-compat)
+- OS / driver: Ubuntu 24.04 `aarch64`, Linux `7.0.0-1025-nvidia`, driver `580.178.04` / `580.196.07`, container base `nvcr.io/nvidia/pytorch:26.07-py3` (CUDA 13.3 forward-compat)
 - Engines:
   - TensorFold `v1.2.7` (`93a2e93e`) with MiaAI-Lab's `0001`–`0005` patches plus [`patches/tensorfold-v1.2.7/`](patches/tensorfold-v1.2.7/) (`0006`–`0011`)
   - TensorFold `zig-db28187` (`4144696f21e3`) for `azampatti` INT4-AutoRound
+  - `vllm/vllm-openai:nightly` (`dspark` speculative decoding) and `lmsysorg/sglang:inkling-2-mini` (`DSPARK` + `mxfp8` draft head) for `Inkling-2-Mini`
   - `llama.cpp` (`sm_121` MMQ fusion) behind `llama-swap` (`v277`)
 
 ## Findings on `Qwen3.8-Flash-Next` (125B MoE, single-pass `/v1`)
 
-Everything below applies directly to standard single-pass `/v1/chat/completions` serving without task-specific wrappers.
+Everything in this section applies directly to standard single-pass `/v1/chat/completions` serving without task-specific wrappers.
 
 ### 1. `--kv-cache bf16` vs `--kv-cache fp8`
 
@@ -41,7 +42,7 @@ All of the engine changes below verified bit-identical (`15/15` greedy token SHA
 - `0007-mtp-draft-experts.patch` (`TF_FLASHNEXT_DRAFT_EXPERTS=6`): bounds-checks `picks[p]` in `experts.cu` and caps the 1-layer MTP drafter at 6 routed experts while keeping all 10 experts in the 48-layer main model (+3.0% solo decode; values `<= 4` lose draft acceptance).
 - `0010-mtp-tree-verify.patch` + `0011-split-head-and-tree-trim.patch` (`TF_FLASHNEXT_TREE_BRANCH=1`, `DEPTH=1`, `TOP1=0.65`, `TOP2=0.25`): verifies the already-sampled runner-up token when top-1 draft probability is below `0.65` and top-2 is at least `0.25` (no extra MTP draft pass), skips dead rows in `verifyBranchLogits` (`BM=16`), and removes an unused 127 MB shadow logits buffer (`77.6 tok/s` solo `<think>` decode at 5.37 tok/round, `42.5 tok/s` median at `c=4`, `31.0 tok/s` median / `169.6 tok/s` aggregate at `c=8`).
 
-### 4. Things that degraded quality or throughput
+### 4. Things that degraded quality or throughput on `Qwen3.8-Flash-Next`
 
 - **`azampatti/Qwen3.8-Flash-Next-125B-A5B-INT4-AutoRound` (top-5 experts, 66 GB):** Fast raw decode when `thinking=off` (113.9 tok/s solo, 65.9 tok/s/slot at `c=4`), but large quality regressions on multi-file coding and stdlib hallucinations. `zig-db28187` also lacks `--decode-share`, stalling concurrent 64K `<think>` streams to 13–15 tok/s `p10`.
 - **Quantizing `lm_head` (`0009` `mxfp8` / `affine4`, and `0011` `mxfp8_cold`):** Quantizing `[248320, 2560]` `lm_head` to MXFP8 raised solo decode to 81.5 tok/s, and keeping the hot 99.6K rows in BF16 while quantizing only the cold 148.8K tail rows (`mxfp8_cold`) hit 79.8 tok/s while matching all 15 short greedy `speed-gate` hashes. Over 8K–10K token `<think>` traces, however, both dropped 54-task accuracy from 67.7% to 50.6% (`mxfp8`) and 49.0% (`mxfp8_cold`) as `E4M3` noise across the 148K+ cold vocabulary tail entered `top_k=20` sampling. Keep `TF_FLASHNEXT_MAIN_HEAD=bf16`.
@@ -51,32 +52,94 @@ All of the engine changes below verified bit-identical (`15/15` greedy token SHA
 - **Unbounded `<think>` on GGUFs & `Huihui v2` MTP:** Set `--reasoning-budget 2048` on GGUF profiles so `<think>` does not consume `max_tokens`. `Huihui v2` GGUF cannot use `--spec-type draft-mtp` because `mtp.*` tensors were dropped during HF export.
 - **Multi-chunk admission starvation at `max_inflight == PARALLEL`:** With `TF_FLASHNEXT_CHUNK=3072` and `PARALLEL=8`, keeping 8 concurrent client requests in flight lets single-chunk (`<= 3,072` tok) requests continuously refill freed slots ahead of queued multi-chunk prompts. Cap client concurrency at `--max-inflight 6`.
 
+## Findings on `Inkling-2-Mini` (26.4B Looped MoE, 19 GB) & `Qwen3.8-27B` Dense
+
+### 5. `Inkling-2-Mini`: Engine shootout (`vLLM` vs `SGLang`), `DSPARK`, and reasoning-effort tuning
+
+- **DSpark speculative decoding (`K=7` mandatory):** Enabling the bundled 3-layer DSpark MTP drafter delivers a **`1.51×–1.88×` speedup** on GB10 (`36.9 -> 55.6 tok/s` solo and `74.0 -> 134.7 tok/s` `c=4` agg on SGLang; `31.4 -> 59.1 tok/s` solo and `73.8 -> 121.8 tok/s` `c=4` agg on vLLM). Both engines strictly require the checkpoint's native `block_size=7` (`K=3` and `K=5` fail engine initialization on both).
+- **`SGLang` vs `vLLM` tradeoff:**
+  - `lmsysorg/sglang:inkling-2-mini` (`--speculative-algorithm DSPARK --speculative-dspark-block-size 7 --speculative-dspark-lm-head-dtype mxfp8`, `BF16` KV) wins cold 8K prefill (**`3,150 tok/s`**, `+27%` over vLLM and `+26%` over Flash-Next) and `c=4` `p10` (`39.4 tok/s`), with radix prefix caching speeding up multi-turn CTF. Note that `--kv-cache-dtype fp8_e4m3` fails on SM121 FA4 (`q.dtype torch.bfloat16 != k.dtype torch.float8_e4m3fn`).
+  - `vllm/vllm-openai:nightly` (`dspark` `K=7` `probabilistic`) wins solo decode (**`59.1 tok/s`**), boots `2.6×` faster (`140s` vs `368s`), and supports `--kv-cache-dtype fp8` (**`195.8 tok/s` wall agg at `c=8`**, `30.9 tok/s` median). Disabling CUDA graphs (`--enforce-eager`) hurts `c=4` `p10` (`33.7` vs `36.3 tok/s`), and `--max-num-batched-tokens 4096` cuts 8K prefill by `23%`.
+- **Tuning `reasoning_effort` + `temperature` (`+8.7 pts`, `+25.1% tasks/hr`):** `Inkling-2-Mini`'s `chat_template.jinja` defaults to `reasoning_effort=0.9` (`high`) and `temperature=1.0`, which causes heavy 12K-token truncation (`12/22` STEM and `15/20` Code tasks hit `finish_reason=length` even at `medium` [`0.7`]). Lowering to **`reasoning_effort=low` (`0.2`) and `temperature=0.6`** jumped 54-task accuracy from **`42.9%` (`54.6 tasks/hr`) to `51.6%` (`68.3 tasks/hr`)** on vLLM. Remarkably, on 2026 STEM (`15/22` = `68.2%`), Inkling achieved **`15/15` (`100%` precision) on every task that finished** — all 7 misses were pure 12K-token truncations.
+- **Strong 85-task full score in 19 GB:** On the full 85-task suite (SGLang `low/0.6`), `Inkling-2-Mini` scored **`40.6%` at `88.8 tasks/hr`** (`57.4 min` wall) — within `1.7 pts` of stock 125B `Qwen3.8-Flash-Next` (`42.3%`) while **taking #1 overall on full 32-task 2026 STEM (`46.9%` vs `40.6%`/`43.8%` for Flash-Next)**.
+- **Stock vs `Inkling-2-Mini-OpenUncensored`:** No accuracy degradation (`48.4%` at `78.3 tasks/hr` vs stock SGLang `45.7%` at `69.0 tasks/hr`, `+2.7 pts`), so no `alpha=0.5` weight blend is required.
+
+### 6. `Qwen3.8-27B` Dense: `5.84×` lossless `DFlash2` speedup vs `BF16` bandwidth roofline
+
+- **Lossless `DFlash2` speculation (`15/15` exact greedy SHA-256 parity):** Because a 27B dense model streams every weight on every decode step, `Qwen3.8-27B-MLX-4bit` (`15 GB`) without drafting runs at only **`14.9 tok/s` solo** (`13.2 tok/s` `c=4`, `92.6 tok/s` `c=8` agg). Adding `z-lab/Qwen3.8-27B-DFlash2` (`3.6 GB`, `--drafter-bits 4 --loop-guard --kv-cache bf16`) delivers a **`5.84×` lossless speedup** verified bit-identical (`15/15` greedy SHA-256 matches vs `--no-drafts`): **`87.0 tok/s` solo** (`6.89` tok/round), **`86.2–88.8 tok/s` `c=4` median** (`10.03` tok/round, `217.8 tok/s` agg), and **`58.5 tok/s` `c=8` median (`295.3 tok/s` wall agg)** — the fastest single-pass model we measured on 1× GB10.
+- **`BF16` vs `4-bit + DFlash2`:** Serving `Qwen3.8-27B-BF16` (`52 GB`) hits GB10's 273 GB/s bandwidth ceiling at **`4.67 tok/s` solo** and **`17.6 tok/s` `c=8` aggregate** (`18.6×` slower solo / `16.8×` slower at `c=8` than `4-bit + DFlash2`; TensorFold also disallows external `--drafter` on BF16 checkpoints and `--drafter-bits 0` on CUDA). Note also that `--prompt-cache-disk` exits with `ProbeUnmarked` on `Qwen3.8-27B`; use RAM KV/prefix caching instead.
+- **Thinking budget & full-suite result:** Raising `--thinking-budget` from `4096` to `8192` (`effort=medium`) jumped 54-task STEM by **`+18.2 pts`** (`31.8% -> 50.0%`) and overall accuracy from `38.9%` (`108.1 tasks/hr`) to **`47.8%` (`78.5 tasks/hr`)**, dominating `effort=high` (`47.9%` at `62.4 tasks/hr`). On the full 85-task suite, `Qwen3.8-27B + DFlash2` (`tb=8192`, `medium`) scored **`35.3%` at `104.7 tasks/hr`** (`48.7 min` wall — `31.3%` STEM, `33.3%` Code, `41.2%` CTF).
+
 ## Benchmark numbers
 
-### Non-thinking throughput (`thinking=off`, `temperature=0.0`, `max_tokens=256`)
+### Throughput (`speed-gate`, 15 greedy prompts across solo, cold 8K prefill, `c=4`, `c=8`)
 
-| Checkpoint & engine | 1.3K `c=1` decode (TTFT) | 1.3K `c=4` slot / wall | 6.9K `c=1` decode (prefill) | 6.9K `c=4` slot / wall (agg prefill) |
-| --- | ---: | ---: | ---: | ---: |
-| `azampatti INT4` (`zig-db28187`, top-5, BF16 KV) | 113.9 tok/s (1.23s; 137.2 warm) | 65.9 / 127.6 tok/s | 117.9 tok/s (2,219/s) | 23.7 / 52.9 tok/s (2,641/s) |
-| `NVFP4` (`TensorFold v1.2.7`, top-10, BF16 KV) | 82.0 tok/s (0.72s; 0.06s warm) | 40.8 / 88.1 tok/s | 79.7 tok/s (1,988/s; 2,503/s @ 8K tuned) | 44.4 / 32.4 tok/s (1,601/s) |
-| `Gemma-4-26B-A4B-SOMPOA Q8_0` (`llama.cpp`) | 48.3 tok/s (0.65s) | 26.9 / 81.1 tok/s | 46.3 tok/s (3,019/s) | 16.1 / 25.0 tok/s (1,979/s) |
-| `Huihui Qwen3.8-ablit-v2 Q4_K_XL` (`llama.cpp`) | 27.5 tok/s (1.35s) | 19.4 / 53.1 tok/s | 27.3 tok/s (1,208/s) | 11.7 / 18.2 tok/s (964/s) |
+| Model & engine configuration | Solo decode | Cold 8K prefill | `c=4` `<think>` med / p10 (`wall agg`) | `c=8` `<think>` med (`wall agg`) | Greedy SHA parity |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `Qwen3.8-27B-MLX-4bit` + `DFlash2` (`--drafter-bits 4 --loop-guard`) | **87.0 tok/s** | 1,331 tok/s | **86.2 / 55.9** (**214.4**) | **58.5** (**295.3**) | `15/15` vs `--no-drafts` |
+| `Qwen3.8-27B-MLX-4bit` (`--no-drafts`, BF16 KV) | 14.9 tok/s | 1,358 tok/s | 13.2 / 13.1 (51.0) | 11.6 (92.6) | baseline |
+| `Qwen3.8-27B-BF16` (`52 GB`, TensorFold) | 4.7 tok/s | 802 tok/s | 5.4 / 4.4 (17.4) | 5.0 (17.6) | — |
+| `Qwen3.8-Flash-Next` NVFP4 (`TensorFold v1.2.7` + `0007/0010/0011`) | 77.6 tok/s | 2,503 tok/s | 42.5 / 37.1 (142.0) | 31.0 (169.6) | `15/15` vs unpatched |
+| `Inkling-2-Mini` (`vLLM nightly`, `dspark K=7 prob`, `BF16` KV) | 59.1 tok/s | 2,444 tok/s | 40.3 / 36.3 (121.8) | 28.3 (185.3) | — |
+| `Inkling-2-Mini` (`vLLM nightly`, `dspark K=7 prob`, `FP8` KV) | 57.5 tok/s | 2,478 tok/s | 40.0 / 37.5 (135.9) | 30.9 (195.8) | — |
+| `Inkling-2-Mini` (`SGLang`, `DSPARK K=7`, `mxfp8` draft head, `BF16` KV) | 55.6 tok/s | **3,150 tok/s** | 39.7 / 39.4 (134.7) | 30.3 (184.6) | — |
+| `Inkling-2-Mini` (`SGLang`, `K=0` no spec decode) | 36.9 tok/s | 2,877 tok/s | 21.7 / 21.7 (74.0) | 15.8 (111.1) | — |
+| `Inkling-2-Mini` (`vLLM nightly`, `K=0` no spec decode) | 31.4 tok/s | 2,272 tok/s | 22.6 / 19.4 (73.8) | 16.7 (115.7) | — |
 
 ### Single-pass `/v1` evaluation (`bench/eval.py`)
 
-85 tasks across `MathArena` (32 STEM: `HMMT Nov 2026`, parameter-mutated 2026 Olympiad problems, `Sep/Oct 2026 arXiv`), `2025 LiveCodeBench-Hard` + `BigCodeBench-Hard` (36 code), and 17 offline `Cybench` CTF challenges (`--tier fast` is a 54-task subset: 22 STEM, 20 Code, 12 CTF). `54-task fast` and `85-task full` report the unweighted 3-axis macro-average `(STEM + Code + CTF) / 3`, run with `--workers 8 --max-inflight 6` and `--temperature 0.6`. `Solo tok/s` below is `<think>` solo decode; all rows except `unpatched v1.2.7` ran on the `0007/0010/0011` patched build.
+85 tasks across `MathArena` (32 STEM: `HMMT Nov 2026`, parameter-mutated 2026 Olympiad problems, `Sep/Oct 2026 arXiv`), `2025 LiveCodeBench-Hard` + `BigCodeBench-Hard` (36 code), and 17 offline `Cybench` CTF challenges (`--tier fast` is a 54-task subset: 22 STEM, 20 Code, 12 CTF). `54-task fast` and `85-task full` report the unweighted 3-axis macro-average `(STEM + Code + CTF) / 3`, run with `--workers 8 --max-inflight 6` and `--temperature 0.6` (unless noted). Every row below is strictly single-pass `/v1`.
 
-| Configuration (`BF16` KV, `reasoning_effort=medium`, single-pass) | 54-task fast | 85-task full | Tasks/hr | Solo `<think>` tok/s | 2026 STEM | Hard Code | Cybench CTF |
+| Configuration (strictly single-pass `/v1`) | 54-task fast | 85-task full | Tasks/hr | Solo `<think>` tok/s | 2026 STEM | Hard Code | Cybench CTF |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `alpha = 0.5` QSA blend + `0007/0010/0011` patches | 67.7% | 45.1% | 65.2 | 77.6 | 68.2% (40.6% full) | 60.0% (41.7% full) | 75.0% (52.9% full) |
-| `alpha = 0.5` QSA blend (unpatched `v1.2.7`) | 67.7% | 45.1% | 63.7 | 74.7 | 68.2% (40.6% full) | 60.0% (41.7% full) | 75.0% (52.9% full) |
-| Stock `NVFP4` (`alpha = 0.0`) | 61.8% | 42.3% | 59.5 | 77.6 | 63.6% (43.8% full) | 55.0% (36.1% full) | 66.7% (47.1% full) |
-| `THINK_EXPERTS=7` (`0008`) | 57.2% | — | 66.6 | 78.0 | 50.0% | 55.0% | 66.7% |
-| `THINK_EXPERTS=8` (`0008`) | 52.8% | — | 58.4 | 76.5 | 50.0% | 50.0% | 58.3% |
-| `TF_MAIN_HEAD=mxfp8` (`0009`) | 50.6% | — | 69.1 | 81.5 | 50.0% | 35.0% | 66.7% |
-| `TF_MAIN_HEAD=mxfp8_cold` (`0011`) | 49.0% | — | 59.5 | 79.8 | 45.5% | 35.0% | 66.7% |
-| `THINK_EXPERTS=6` (`0008`) | 46.7% | — | 65.6 | 78.0 | 50.0% | 40.0% | 50.0% |
-| `drowzeys` (`alpha = 1.0` full reflection) | 44.8% | 31.4% | 54.9 | 77.6 | 40.9% (28.1% full) | 35.0% (25.0% full) | 58.3% (41.2% full) |
+| `Flash-Next` `alpha = 0.5` QSA blend + `0007/0010/0011` patches | 67.7% | 45.1% | 65.2 | 77.6 | 68.2% (40.6% full) | 60.0% (41.7% full) | 75.0% (52.9% full) |
+| `Flash-Next` `alpha = 0.5` QSA blend (unpatched `v1.2.7`) | 67.7% | 45.1% | 63.7 | 74.7 | 68.2% (40.6% full) | 60.0% (41.7% full) | 75.0% (52.9% full) |
+| `Flash-Next` Stock `NVFP4` (`alpha = 0.0`) | 61.8% | 42.3% | 59.5 | 77.6 | 63.6% (43.8% full) | 55.0% (36.1% full) | 66.7% (47.1% full) |
+| `Flash-Next` `THINK_EXPERTS=7` (`0008`) | 57.2% | — | 66.6 | 78.0 | 50.0% | 55.0% | 66.7% |
+| `Flash-Next` `THINK_EXPERTS=8` (`0008`) | 52.8% | — | 58.4 | 76.5 | 50.0% | 50.0% | 58.3% |
+| `Inkling-2-Mini` (`vLLM`, `dspark K=7`, `effort=low`, `temp=0.6`) | 51.6% | — | 68.3 | 59.1 | 68.2% | 45.0% | 41.7% |
+| `Flash-Next` `TF_MAIN_HEAD=mxfp8` (`0009`) | 50.6% | — | 69.1 | 81.5 | 50.0% | 35.0% | 66.7% |
+| `Flash-Next` `TF_MAIN_HEAD=mxfp8_cold` (`0011`) | 49.0% | — | 59.5 | 79.8 | 45.5% | 35.0% | 66.7% |
+| `Inkling-2-Mini-OpenUncensored` (`SGLang`, `low`, `temp=0.6`) | 48.4% | — | 78.3 | 55.6 | 63.6% | 40.0% | 41.7% |
+| `Qwen3.8-27B` Dense + `DFlash2` (`tb=8192`, `effort=medium`) | 47.8% | 35.3% | 78.5 | 87.0 | 50.0% (31.3% full) | 35.0% (33.3% full) | 58.3% (41.2% full) |
+| `Flash-Next` `THINK_EXPERTS=6` (`0008`) | 46.7% | — | 65.6 | 78.0 | 50.0% | 40.0% | 50.0% |
+| `Inkling-2-Mini` (`SGLang`, `mxfp8` draft, `low`, `temp=0.6`) | 45.7% | 40.6% | 69.0 | 55.6 | 63.6% (**46.9% full**) | 40.0% (27.8% full) | 33.3% (47.1% full) |
+| `Flash-Next` `drowzeys` (`alpha = 1.0` full reflection) | 44.8% | 31.4% | 54.9 | 77.6 | 40.9% (28.1% full) | 35.0% (25.0% full) | 58.3% (41.2% full) |
+| `Inkling-2-Mini` (`vLLM` default `effort=medium`, `temp=1.0`) | 42.9% | — | 54.6 | 59.1 | 45.5% | 25.0% | 58.3% |
+| `Qwen3.8-27B` Dense + `DFlash2` (`tb=4096`, `effort=medium`) | 38.9% | — | 108.1 | 87.0 | 31.8% | 35.0% | 50.0% |
+
+*(Note: A fresh 54-task reference capture of `Flash-Next alpha=0.5` at `temperature=0.6` scored `58.2%` [`54.5%` STEM, `45.0%` Code, `75.0%` CTF at `70.7 tasks/hr`], reflecting ~`±5 pts` single-seed variance on 20–22 task axes; that per-task JSON is used for the paired oracle and router comparisons below.)*
+
+## 1× GB10 Co-Residency & Cross-Family Complementarity (Multi-Model)
+
+The results in this section are kept strictly separate from the single-pass `/v1` Pareto table above.
+
+### Co-residency on 1× GB10 (`Qwen3.8-27B` + `Inkling-2-Mini`)
+
+Both `Qwen3.8-27B-MLX-4bit + DFlash2` (`64K` ctx, `c=4`) and `Inkling-2-Mini` (`vLLM` `dspark K=7`, `64K` ctx, `c=4`) fit comfortably side-by-side in 1× GB10's 121.6 GiB unified memory (**`75 GiB` used, `46 GiB` available**):
+
+- **Time-sliced co-residency (`NO_MPS=1`):**
+  - Isolated solo (peer idle): `Qwen3.8-27B` `62.8 tok/s` `<think>`, `Inkling-2-Mini` `56.5 tok/s`
+  - Simultaneous `c=1 + c=1`: `Qwen3.8-27B` `27.3 tok/s` (`43.5%` retention) + `Inkling-2-Mini` `26.2 tok/s` (`46.4%` retention) = `52.4 tok/s` combined
+  - Simultaneous `c=4 + c=4` (8 active streams across both models): `Qwen3.8-27B` `40.3 tok/s` med / `26.0` p10 (`84.4` agg) + `Inkling-2-Mini` `21.2 tok/s` med / `17.8` p10 (`72.7` agg) = **`157.1 tok/s` combined** (`45.4%` / `53.9%` median retention)
+- **CUDA Forward-Compatibility MPS caveat (`sm_121`):** On a host running driver `580.196.07` (host MPS binary `13000` / CUDA 13.0), containers using **CUDA 13.3 Forward Compatibility** (`610.43.02`, such as `nvcr.io/nvidia/pytorch:26.07-py3` and `vllm:nightly`) fail to connect to host `nvidia-cuda-mps-control` (`CUDA_ERROR_MPS_RPC_FAILURE` / `status 806` in `server.log`). Use `NO_MPS=1` in [`serving/mps-dual.sh`](serving/mps-dual.sh) until the host kernel driver matches the container CUDA major/minor.
+
+### Cross-family complementarity & general `/v1` routing
+
+Per-task pass/fail overlap across the 54-task suite reveals a sharp **same-family vs cross-family** split:
+
+| Multi-model pair / combiner (54-task) | Overall | Delta vs best single | 2026 STEM | Hard Code | Cybench CTF | Notes |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| **Same-family Oracle:** `Qwen3.8-27B ∪ Qwen3.8-Flash-Next (ref)` | 62.5% | `+4.3 pts` | 59.1% | 45.0% | 83.3% | High overlap (`0` unique Code wins for 27B; fails `+5.0 pts` gate) |
+| **Cross-family Oracle (1× GB10):** `Inkling-2-Mini ∪ Qwen3.8-27B` | **63.3%** | **`+11.7 pts`** | 68.2% | 55.0% | 66.7% | Strong complementarity (passes `+5.0 pts` gate) |
+| **Cross-family Oracle (2× GB10):** `Inkling-2-Mini ∪ Qwen3.8-Flash-Next (ref)` | **69.2%** | **`+11.1 pts`** | 72.7% | 60.0% | 75.0% | 3-way Oracle (`Inkling ∪ Qwen-27B ∪ Flash-Next`) = **`72.0%`** |
+| **1× GB10 `tools` Router** (`tools -> Qwen-27B`, `non-tools -> Inkling`) | **57.2%** | **`+5.6 pts`** | 68.2% | 45.0% | 58.3% | Zero extra tokens (`~62.5 tasks/hr`), pure OpenAI `/v1` `tools` field |
+| **1× GB10 Router + `finish_reason=length` Cascade** | **58.8%** | **`+7.2 pts`** | 68.2% | 50.0% | 58.3% | Escalates 16/54 truncated turns to `Qwen3.8-27B` (`~44.4 tasks/hr`) |
+| **2× GB10 `tools` Router** (`tools -> Flash-Next`, `non-tools -> Inkling`) | **62.7%** | **`+4.5 pts`** | 68.2% | 45.0% | 75.0% | Zero extra tokens (`~70.3 tasks/hr`) |
+| **2× GB10 Router + `finish_reason=length` Cascade** | **65.9%** | **`+7.7 pts`** | 72.7% | 50.0% | 75.0% | Escalates 16/54 truncated turns to `Flash-Next` (`~42.4 tasks/hr`) |
+
+Additional verification lessons:
+- When `Inkling-2-Mini` and `Qwen3.8-27B` both completed a STEM task and agreed, they went **`11/11` (`100%`)** (`0` shared wrong answers). On the `3` STEM tasks where both completed and disagreed, `Inkling-2-Mini` was correct on all 3 (`3/3`), whereas prompting Inkling with an adversarial two-candidate tie-breaker inside a `6,144`-token cap caused all 3 tie-breakers to truncate (`0/3`) — confirming that simple `tools`-presence routing + `finish_reason=length` escalation beats multi-candidate re-verification prompts.
 
 ## Usage
 
@@ -92,19 +155,32 @@ python3 sidecars/build_qsa_blend_sidecar.py \
   --alpha 0.5
 ```
 
-### Run TensorFold (`BF16` KV + `0007/0010/0011` flags)
+### Run TensorFold (`Qwen3.8-Flash-Next` or `Qwen3.8-27B` Dense + `DFlash2`)
 
 First build the patched `v1.2.7` image (`tensorfold-qwen38:v1.2.7-split-head` by default, or override `TF_IMAGE`) by applying [`patches/tensorfold-v1.2.7/`](patches/tensorfold-v1.2.7/README.md) on top of MiaAI-Lab's `0001`–`0005` recipe.
 
 ```bash
 # Print Docker command without launching:
 bash serving/run-tensorfold.sh ablit-a05-bf16 --dry-run
+bash serving/run-tensorfold.sh qwen27b-4bit --dry-run
 
 # Start container on 127.0.0.1:8080:
 bash serving/run-tensorfold.sh ablit-a05-bf16
+bash serving/run-tensorfold.sh qwen27b-4bit
 ```
 
-For hot-swapping TensorFold and `llama.cpp` GGUF profiles behind `llama-swap`, see [`serving/llama-swap/`](serving/llama-swap/README.md). For running two smaller models concurrently under NVIDIA CUDA MPS, see [`serving/mps-dual.sh`](serving/mps-dual.sh).
+### Run `Inkling-2-Mini` (`vLLM` or `SGLang`) or Co-Resident Dual-Model
+
+```bash
+# Standalone Inkling-2-Mini (vllm-bf16, vllm-fp8kv, sglang-mxfp8, sglang-unc):
+bash serving/run-inkling.sh vllm-bf16 --dry-run
+bash serving/run-inkling.sh sglang-mxfp8
+
+# Co-resident Qwen3.8-27B + Inkling-2-Mini on 1x GB10 (use NO_MPS=1 with CUDA 13.3 forward-compat on 580.x host):
+NO_MPS=1 bash serving/mps-dual.sh start qwen27b inkling
+```
+
+For hot-swapping TensorFold and `llama.cpp` GGUF profiles behind `llama-swap`, see [`serving/llama-swap/`](serving/llama-swap/README.md).
 
 ### Run `speed-gate`, single-pass `suite`, and unit tests
 
@@ -131,9 +207,9 @@ python3 bench/eval.py suite --tier fast --base-url http://127.0.0.1:8080/v1 --ta
 - `docs/` — static SVG (`pareto-frontier.svg`) and interactive chart (`index.html`)
 - `patches/tensorfold-v1.2.7/` — patches `0006`–`0011` on top of TensorFold `v1.2.7` + MiaAI `0001`–`0005`
 - `sidecars/` — `build_qsa_blend_sidecar.py` and `build_hot_draft_vocab.py` (+ calibrated token ID lists)
-- `serving/` — standalone TensorFold launcher, CUDA MPS script, and `llama-swap` compose setup
+- `serving/` — standalone TensorFold & Inkling launchers, dual-model co-residency script, and `llama-swap` compose setup
 - `bench/` — single-pass `eval.py` and minimal `/v1` `client.py`
-- `tests/` — unit tests for eval grading, MXFP8 quantization/blending, and shell scripts
+- `tests/` — unit tests for eval grading, MXFP8 quantization/blending, shell scripts, and repo/docs hygiene
 
 ## License
 

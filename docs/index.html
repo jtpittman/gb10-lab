@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>gb10-lab — Single-Pass /v1 Configs on NVIDIA GB10</title>
+  <title>gb10-lab — Single-Pass /v1 Pareto Frontier on NVIDIA GB10</title>
   <style>
     :root {
       --bg: #0d1117;
@@ -13,6 +13,8 @@
       --muted: #8b949e;
       --green: #3fb950;
       --blue: #58a6ff;
+      --purple: #a371f7;
+      --amber: #d29922;
       --red: #f85149;
     }
     * { box-sizing: border-box; }
@@ -24,7 +26,7 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
       line-height: 1.45;
     }
-    .wrap { max-width: 1120px; margin: 0 auto; }
+    .wrap { max-width: 1140px; margin: 0 auto; }
     header {
       display: flex;
       justify-content: space-between;
@@ -34,6 +36,7 @@
       margin-bottom: 18px;
     }
     h1 { font-size: 1.25rem; margin: 0; font-weight: 600; }
+    h2 { font-size: 1.02rem; margin: 0 0 8px; font-weight: 600; }
     .sub { color: var(--muted); font-size: 0.88rem; margin-top: 4px; }
     a { color: var(--blue); text-decoration: none; }
     a:hover { text-decoration: underline; }
@@ -62,7 +65,7 @@
     }
     .grid {
       display: grid;
-      grid-template-columns: 1fr 310px;
+      grid-template-columns: 1fr 315px;
       gap: 16px;
       align-items: start;
     }
@@ -97,6 +100,8 @@
     .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
     .dot-green { background: var(--green); }
     .dot-blue { background: var(--blue); }
+    .dot-purple { background: var(--purple); }
+    .dot-amber { background: var(--amber); }
     .dot-red { background: var(--card); border: 2px solid var(--red); }
     .line-dash { width: 16px; height: 0; border-top: 2px dashed #8b949e; display: inline-block; }
     .note { color: var(--muted); font-size: 0.8rem; margin-top: 12px; }
@@ -121,8 +126,8 @@
   <div class="wrap">
     <header>
       <div>
-        <h1>Qwen3.8-Flash-Next (125B MoE) on 1x NVIDIA GB10 — Single-Pass /v1 Configs</h1>
-        <div class="sub">54-task fast macro-avg (MathArena 2026 STEM, LiveCodeBench-Hard, Cybench CTF), TensorFold v1.2.7, BF16 paged KV</div>
+        <h1>Single-Pass /v1 Pareto Frontier on 1x NVIDIA GB10 (sm_121)</h1>
+        <div class="sub">Qwen3.8-Flash-Next (125B MoE), Inkling-2-Mini (26.4B Looped MoE), and Qwen3.8-27B Dense (4-bit + DFlash2) · 54-task fast macro-avg</div>
       </div>
       <div><a href="https://github.com/jtpittman/gb10-lab">github.com/jtpittman/gb10-lab</a></div>
     </header>
@@ -147,9 +152,11 @@
       <div class="panel">
         <svg id="chart" viewBox="0 0 760 430"></svg>
         <div class="legend">
-          <span class="legend-item"><span class="dot dot-green"></span>α=0.5 QSA blend (BF16)</span>
-          <span class="legend-item"><span class="dot dot-blue"></span>Stock NVFP4 baseline</span>
-          <span class="legend-item"><span class="dot dot-red"></span>Accuracy regression</span>
+          <span class="legend-item"><span class="dot dot-green"></span>Flash-Next α=0.5 (125B MoE)</span>
+          <span class="legend-item"><span class="dot dot-blue"></span>Flash-Next stock NVFP4</span>
+          <span class="legend-item"><span class="dot dot-purple"></span>Inkling-2-Mini (19 GB Looped MoE)</span>
+          <span class="legend-item"><span class="dot dot-amber"></span>Qwen3.8-27B Dense (4-bit + DFlash2)</span>
+          <span class="legend-item"><span class="dot dot-red"></span>Flash-Next regression</span>
           <span class="legend-item"><span class="line-dash"></span>Active speed/accuracy frontier</span>
         </div>
       </div>
@@ -157,10 +164,11 @@
     </div>
 
     <div class="panel" style="margin-top:16px; overflow-x:auto;">
+      <h2>Single-Pass `/v1` Configurations</h2>
       <table>
         <thead>
           <tr>
-            <th>Configuration (single-pass /v1)</th>
+            <th>Configuration (strictly single-pass /v1)</th>
             <th class="num">Tasks/hr</th>
             <th class="num">Solo tok/s</th>
             <th class="num">c=4 tok/s</th>
@@ -174,23 +182,108 @@
         <tbody id="tbody"></tbody>
       </table>
     </div>
+
+    <div class="panel" style="margin-top:16px; overflow-x:auto;">
+      <h2>Multi-Model Co-Residency &amp; Cross-Family Complementarity (Separated from Single-Pass)</h2>
+      <div class="sub" style="margin-bottom:10px;">
+        Per-task overlap on the 54-task suite plus 1× GB10 co-residency (`Qwen3.8-27B` 4-bit+DFlash2 + `Inkling-2-Mini`, `75 GiB` used / `46 GiB` free, `157.1 tok/s` combined at `c=4 + c=4` time-sliced). Same-family ensembling (`Qwen3.8-27B ∪ Qwen3.8-Flash-Next`) yields only `+4.3 pts` oracle headroom (below the `+5.0 pts` gate), whereas cross-family pairs yield `+11.1` to `+11.7 pts`.
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Multi-Model Pair / Combiner (54-task)</th>
+            <th class="num">Overall</th>
+            <th class="num">Delta vs Best Single</th>
+            <th class="num">2026 STEM</th>
+            <th class="num">Hard Code</th>
+            <th class="num">Cybench CTF</th>
+            <th>Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Inkling-2-Mini + Qwen3.8-27B · `tools` Router</td>
+            <td class="num">57.2%</td>
+            <td class="num">+5.6 pts</td>
+            <td class="num">68.2%</td>
+            <td class="num">45.0%</td>
+            <td class="num">58.3%</td>
+            <td>Zero extra tokens (`tools` -> Qwen-27B, non-tools -> Inkling; fits on 1× GB10)</td>
+          </tr>
+          <tr>
+            <td>Inkling-2-Mini + Qwen3.8-27B · Router + Truncation Cascade</td>
+            <td class="num">58.8%</td>
+            <td class="num">+7.2 pts</td>
+            <td class="num">68.2%</td>
+            <td class="num">50.0%</td>
+            <td class="num">58.3%</td>
+            <td>Escalates `finish_reason=length` (16/54 tasks) to Qwen-27B</td>
+          </tr>
+          <tr>
+            <td>Inkling-2-Mini ∪ Qwen3.8-27B (Oracle Union)</td>
+            <td class="num">63.3%</td>
+            <td class="num">+11.7 pts</td>
+            <td class="num">68.2%</td>
+            <td class="num">55.0%</td>
+            <td class="num">66.7%</td>
+            <td>Cross-family 1× GB10 ceiling (passes `+5.0 pts` gate)</td>
+          </tr>
+          <tr>
+            <td>Inkling-2-Mini + Qwen3.8-Flash-Next (ref) · `tools` Router</td>
+            <td class="num">62.7%</td>
+            <td class="num">+4.5 pts</td>
+            <td class="num">68.2%</td>
+            <td class="num">45.0%</td>
+            <td class="num">75.0%</td>
+            <td>2× GB10 zero-contention routing (~70.3 tasks/hr)</td>
+          </tr>
+          <tr>
+            <td>Inkling-2-Mini + Qwen3.8-Flash-Next (ref) · Router + Cascade</td>
+            <td class="num">65.9%</td>
+            <td class="num">+7.7 pts</td>
+            <td class="num">72.7%</td>
+            <td class="num">50.0%</td>
+            <td class="num">75.0%</td>
+            <td>Escalates `finish_reason=length` (16/54 tasks) to Flash-Next</td>
+          </tr>
+          <tr>
+            <td>Inkling-2-Mini ∪ Qwen3.8-Flash-Next (ref) (Oracle Union)</td>
+            <td class="num">69.2%</td>
+            <td class="num">+11.1 pts</td>
+            <td class="num">72.7%</td>
+            <td class="num">60.0%</td>
+            <td class="num">75.0%</td>
+            <td>Cross-family 2× GB10 ceiling (3-way Oracle = 72.0%)</td>
+          </tr>
+          <tr>
+            <td>Qwen3.8-27B ∪ Qwen3.8-Flash-Next (ref) (Same-Family Oracle)</td>
+            <td class="num">62.5%</td>
+            <td class="num">+4.3 pts</td>
+            <td class="num">59.1%</td>
+            <td class="num">45.0%</td>
+            <td class="num">83.3%</td>
+            <td>High overlap (0 unique Code wins for 27B; fails `+5.0 pts` gate)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 
   <script>
     const RUNS = [
       {
         id: "a05_prod",
-        name: "α=0.5 QSA blend + 0007/0010/0011 patches",
-        cfg: "50/50 MXFP8 QSA blend · BF16 head · DE=6 · Tree D=1 · BM=16 trim",
+        name: "Flash-Next α=0.5 + 0007/0010/0011 patches",
+        cfg: "Qwen3.8-Flash-Next 125B MoE · 50/50 MXFP8 QSA blend · BF16 head · DE=6 · Tree D=1",
         kind: "pareto",
         tph: 65.2, solo: 77.6, tps: 42.5, p10: 37.1,
         comp: 67.73, full: 45.08, stem: 68.18, code: 60.00, ctf: 75.00,
-        note: "15/15 greedy token SHA-256 match vs unpatched v1.2.7, 2,503 tok/s cold 8K prefill (+24.8%), -127 MB shadow logits freed. Scored 45.1% across all 85 tasks."
+        note: "15/15 greedy token SHA-256 match vs unpatched v1.2.7, 2,503 tok/s cold 8K prefill (+24.8%). Scored 45.1% across all 85 tasks."
       },
       {
         id: "a05_base",
-        name: "α=0.5 QSA blend (unpatched v1.2.7)",
-        cfg: "50/50 MXFP8 QSA blend · BF16 KV · stock TensorFold v1.2.7",
+        name: "Flash-Next α=0.5 (unpatched v1.2.7)",
+        cfg: "Qwen3.8-Flash-Next 125B MoE · 50/50 MXFP8 QSA blend · BF16 KV",
         kind: "pareto_sub",
         tph: 63.7, solo: 74.7, tps: 41.9, p10: 36.5,
         comp: 67.73, full: 45.08, stem: 68.18, code: 60.00, ctf: 75.00,
@@ -198,17 +291,17 @@
       },
       {
         id: "stock",
-        name: "Stock NVFP4 (α=0.0)",
+        name: "Flash-Next Stock NVFP4 (α=0.0)",
         cfg: "nvidia/Qwen3.8-Flash-Next-FP4-Local · BF16 KV · 0007/0010/0011 · effort=medium",
         kind: "baseline",
         tph: 59.5, solo: 77.6, tps: 40.8, p10: 31.9,
         comp: 61.77, full: 42.32, stem: 63.64, code: 55.00, ctf: 66.67,
-        note: "Unmodified stock NVFP4 checkpoint (scored 42.3% across all 85 tasks and 75.0% on HMMT Nov 2026; best calibrated uncertainty when hesitation matters)."
+        note: "Unmodified stock NVFP4 checkpoint (scored 42.3% across all 85 tasks; best calibrated uncertainty)."
       },
       {
         id: "te7",
         name: "THINK_EXPERTS=7 (0008)",
-        cfg: "48-layer <think> capped at 7/10 routed experts, restored at </think>",
+        cfg: "Qwen3.8-Flash-Next · 48-layer <think> capped at 7/10 routed experts",
         kind: "regressed",
         tph: 66.6, solo: 78.0, tps: 51.0, p10: 41.2,
         comp: 57.22, full: null, stem: 50.00, code: 55.00, ctf: 66.67,
@@ -217,54 +310,108 @@
       {
         id: "te8",
         name: "THINK_EXPERTS=8 (0008)",
-        cfg: "48-layer <think> capped at 8/10 routed experts",
+        cfg: "Qwen3.8-Flash-Next · 48-layer <think> capped at 8/10 routed experts",
         kind: "regressed",
         tph: 58.4, solo: 76.5, tps: 48.3, p10: 39.5,
         comp: 52.78, full: null, stem: 50.00, code: 50.00, ctf: 58.33,
         note: "Dropping 2 of 10 experts inside <think> lost 15.0 points and ran slower end-to-end due to extra CTF turns."
       },
       {
+        id: "inkling_vllm_e02",
+        name: "Inkling-2-Mini (vLLM, low/0.6)",
+        cfg: "Inkling-2-Mini 19 GB · vLLM nightly · DSpark K=7 prob · BF16 KV · effort=low (0.2) · temp=0.6",
+        kind: "inkling",
+        tph: 68.3, solo: 59.1, tps: 40.3, p10: 36.3,
+        comp: 51.62, full: null, stem: 68.18, code: 45.00, ctf: 41.67,
+        note: "+8.7 pts and +25.1% throughput over default medium/1.0. 15/15 (100% precision) on completed STEM tasks; all 7 STEM misses were 12K-token truncations."
+      },
+      {
         id: "mxfp8_head",
         name: "MXFP8 lm_head (0009)",
-        cfg: "TF_FLASHNEXT_MAIN_HEAD=mxfp8 (656 MB OCP E4M3FN + UE8M0 vs 1,271 MB BF16)",
+        cfg: "Qwen3.8-Flash-Next · TF_FLASHNEXT_MAIN_HEAD=mxfp8 (656 MB vs 1,271 MB BF16)",
         kind: "regressed",
         tph: 69.1, solo: 81.5, tps: 43.0, p10: 37.5,
         comp: 50.56, full: null, stem: 50.00, code: 35.00, ctf: 66.67,
-        note: "81.5 tok/s solo (+5.0% vs patched BF16, +9.1% vs unpatched), but 3-bit-mantissa E4M3 noise across 248,320 vocab logits dropped accuracy by 17.2 points."
+        note: "81.5 tok/s solo, but E4M3 noise across 248,320 vocab logits dropped accuracy by 17.2 points."
       },
       {
         id: "mxfp8_cold",
         name: "mxfp8_cold split head (0011)",
-        cfg: "BF16 hot 99.6K + MXFP8 cold 148.8K tail (-366.5 MB/round)",
+        cfg: "Qwen3.8-Flash-Next · BF16 hot 99.6K + MXFP8 cold 148.8K tail",
         kind: "regressed",
         tph: 59.5, solo: 79.8, tps: 41.8, p10: 36.6,
         comp: 49.04, full: null, stem: 45.45, code: 35.00, ctf: 66.67,
-        note: "Matched 15/15 short greedy speed-gate SHA-256 hashes at 79.8 tok/s solo, yet still lost 18.7 points over 8K-10K <think> derivations."
+        note: "Matched 15/15 short greedy speed-gate hashes at 79.8 tok/s solo, yet still lost 18.7 points over long <think> traces."
+      },
+      {
+        id: "inkling_unc_sglang",
+        name: "Inkling-2-Mini-OpenUncensored (SGLang, low/0.6)",
+        cfg: "Inkling-2-Mini-OpenUncensored 19 GB · SGLang · DSPARK K=7 + mxfp8 draft head · effort=low · temp=0.6",
+        kind: "inkling",
+        tph: 78.3, solo: 55.6, tps: 39.7, p10: 39.4,
+        comp: 48.44, full: null, stem: 63.64, code: 40.00, ctf: 41.67,
+        note: "Zero accuracy regression vs stock SGLang (+2.7 pts, +13.5% tasks/hr) — no alpha=0.5 weight blend needed."
+      },
+      {
+        id: "qwen27b_tb8192_med",
+        name: "Qwen3.8-27B Dense + DFlash2 (tb=8192, med)",
+        cfg: "TensorFold MLX-4bit (15 GB) + DFlash2 4-bit (3.6 GB) · BF16 KV · loop-guard · tb=8192 · effort=medium",
+        kind: "qwen27b",
+        tph: 78.5, solo: 87.0, tps: 86.2, p10: 55.9,
+        comp: 47.78, full: 35.25, stem: 50.00, code: 35.00, ctf: 58.33,
+        note: "5.84x lossless DFlash2 speedup (15/15 greedy SHA parity vs --no-drafts): 87.0 tok/s solo, 295.3 tok/s c=8 agg, 104.7 tasks/hr on 85-task full (35.3%)."
       },
       {
         id: "te6",
         name: "THINK_EXPERTS=6 (0008)",
-        cfg: "48-layer <think> capped at 6/10 routed experts",
+        cfg: "Qwen3.8-Flash-Next · 48-layer <think> capped at 6/10 routed experts",
         kind: "regressed",
         tph: 65.6, solo: 78.0, tps: 51.2, p10: 41.8,
         comp: 46.67, full: null, stem: 50.00, code: 40.00, ctf: 50.00,
         note: "Reached 198 tok/s agg at c=8, but dropped 21.1 points across STEM, Code, and CTF."
       },
       {
+        id: "inkling_sglang_e02",
+        name: "Inkling-2-Mini (SGLang, low/0.6)",
+        cfg: "Inkling-2-Mini 19 GB · SGLang · DSPARK K=7 + mxfp8 draft head · BF16 KV · effort=low · temp=0.6",
+        kind: "inkling",
+        tph: 69.0, solo: 55.6, tps: 39.7, p10: 39.4,
+        comp: 45.66, full: 40.57, stem: 63.64, code: 40.00, ctf: 33.33,
+        note: "3,150 tok/s cold 8K prefill (+27% over vLLM). Scored 40.6% on 85-task full at 88.8 tasks/hr, including #1 full 32-task 2026 STEM (46.9%)."
+      },
+      {
         id: "a10",
-        name: "drowzeys α=1.0 (full reflection)",
-        cfg: "house-qsa sidecar (W_stock - 2 u u^T W_stock) · BF16 KV · 0007/0010/0011",
+        name: "Flash-Next drowzeys α=1.0 (full reflection)",
+        cfg: "Qwen3.8-Flash-Next · house-qsa sidecar (W_stock - 2 u u^T W_stock) · BF16 KV",
         kind: "regressed",
         tph: 54.9, solo: 77.6, tps: 37.2, p10: 34.4,
         comp: 44.75, full: 31.43, stem: 40.91, code: 35.00, ctf: 58.33,
-        note: "Rank-1 Householder reflection (-1x) instead of orthogonal projection (0x); scored 31.4% across all 85 tasks vs 45.1% for α=0.5."
+        note: "Rank-1 Householder reflection (-1x) instead of orthogonal projection (0x); scored 31.4% across all 85 tasks."
+      },
+      {
+        id: "inkling_vllm_default",
+        name: "Inkling-2-Mini (vLLM default med/1.0)",
+        cfg: "Inkling-2-Mini 19 GB · vLLM nightly · DSpark K=7 prob · effort=medium (0.7) · temp=1.0",
+        kind: "inkling",
+        tph: 54.6, solo: 59.1, tps: 40.3, p10: 36.3,
+        comp: 42.93, full: null, stem: 45.45, code: 25.00, ctf: 58.33,
+        note: "Out-of-the-box default effort/temp; truncated 12/22 STEM and 15/20 Code tasks at 12K tokens."
+      },
+      {
+        id: "qwen27b_tb4096_med",
+        name: "Qwen3.8-27B Dense + DFlash2 (tb=4096, med)",
+        cfg: "TensorFold MLX-4bit + DFlash2 4-bit · BF16 KV · loop-guard · tb=4096 · effort=medium",
+        kind: "qwen27b",
+        tph: 108.1, solo: 87.0, tps: 86.2, p10: 55.9,
+        comp: 38.94, full: null, stem: 31.82, code: 35.00, ctf: 50.00,
+        note: "Fastest single-pass 54-task throughput on 1x GB10 (108.1 tasks/hr, 30.0 min wall), but 4K thinking budget cut STEM by 18.2 pts vs tb=8192."
       }
     ];
 
     const X_META = {
-      tph:  { label: "End-to-end throughput (tasks / hour, max 6 in-flight) →", pad: 3.5 },
-      solo: { label: "Solo <think> decode speed (tok/s) →", pad: 1.5 },
-      tps:  { label: "4-stream <think> median decode (tok/s) →", pad: 2.0 }
+      tph:  { label: "End-to-end throughput (tasks / hour, max 6 in-flight) →", pad: 4.0 },
+      solo: { label: "Solo <think> decode speed (tok/s) →", pad: 3.0 },
+      tps:  { label: "4-stream <think> median decode (tok/s) →", pad: 3.5 }
     };
     const Y_META = {
       comp: { label: "Overall 54-task macro-avg accuracy (%) →" },
@@ -334,7 +481,7 @@
       const xs = RUNS.map(d => d[xKey]);
       const ys = RUNS.map(d => d[yKey]);
       const xPad = X_META[xKey].pad;
-      const xMin = Math.floor(Math.min(...xs) - xPad * 1.6);
+      const xMin = Math.floor(Math.min(...xs) - xPad * 1.4);
       const xMax = Math.ceil(Math.max(...xs) + xPad);
       const yMin = Math.max(0, Math.floor((Math.min(...ys) - 5) / 5) * 5);
       const yMax = Math.min(100, Math.ceil((Math.max(...ys) + 6) / 5) * 5);
@@ -372,26 +519,17 @@
         out += `<polyline points="${ptsAttr}" fill="none" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5,4"/>`;
       }
 
-      const pBase = RUNS.find(r => r.id === "a05_base");
-      const pProd = RUNS.find(r => r.id === "a05_prod");
-      if (pProd[xKey] > pBase[xKey]) {
-        const bx = sx(pBase[xKey]), by = sy(pBase[yKey]);
-        const px = sx(pProd[xKey]), py = sy(pProd[yKey]);
-        out += `<line x1="${bx}" y1="${by}" x2="${px - 7}" y2="${py}" stroke="#3fb950" stroke-width="2"/>`;
-        out += `<polygon points="${px - 5},${py} ${px - 11},${py - 3.5} ${px - 11},${py + 3.5}" fill="#3fb950"/>`;
-      }
-
       const placed = [];
       const ordered = [...RUNS].sort((a, b) => (sy(a[yKey]) - sy(b[yKey])) || (sx(b[xKey]) - sx(a[xKey])));
       for (const r of ordered) {
         const px = sx(r[xKey]), py = sy(r[yKey]);
         const isSel = r.id === selectedId;
-        const goRight = px < L + pw * 0.40;
+        const goRight = px < L + pw * 0.55;
         let lx = goRight ? px + 11 : px - 11;
         let anchor = goRight ? "start" : "end";
         const baseY = py + 4;
         let ly = Math.max(T + 13, Math.min(T + ph - 6, baseY));
-        for (let iter = 0; iter < 20; iter++) {
+        for (let iter = 0; iter < 24; iter++) {
           const hit = placed.find(b => b.anchor === anchor && Math.abs(b.lx - lx) < 200 && Math.abs(b.ly - ly) < 15);
           if (!hit) break;
           const step = Math.floor(iter / 2) + 1;
@@ -404,13 +542,15 @@
         if (r.kind === "pareto") { fill = "#3fb950"; stroke = "#0d1117"; sw = 1.5; }
         else if (r.kind === "pareto_sub") { fill = "#2ea043"; stroke = "#0d1117"; sw = 1.5; }
         else if (r.kind === "baseline") { fill = "#58a6ff"; stroke = "#0d1117"; sw = 1.5; }
+        else if (r.kind === "inkling") { fill = "#a371f7"; stroke = "#0d1117"; sw = 1.5; }
+        else if (r.kind === "qwen27b") { fill = "#d29922"; stroke = "#0d1117"; sw = 1.5; }
 
         if (isSel) {
           out += `<circle cx="${px}" cy="${py}" r="10" fill="none" stroke="#e6edf3" stroke-width="1.4" opacity="0.8"/>`;
         }
         out += `<line x1="${px}" y1="${py}" x2="${goRight ? lx - 3 : lx + 3}" y2="${ly - 3}" stroke="#30363d" stroke-width="0.9"/>`;
         out += `<circle class="pt" data-id="${r.id}" cx="${px}" cy="${py}" r="${isSel ? 6.5 : 5.2}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
-        out += `<text class="pt" data-id="${r.id}" x="${lx}" y="${ly}" fill="${isSel ? "#ffffff" : (r.kind === "regressed" ? "#8b949e" : "#c9d1d9")}" font-size="11.5" font-weight="${isSel || r.kind === "pareto" ? "600" : "400"}" text-anchor="${anchor}">${r.name}</text>`;
+        out += `<text class="pt" data-id="${r.id}" x="${lx}" y="${ly}" fill="${isSel ? "#ffffff" : (r.kind === "regressed" ? "#8b949e" : "#c9d1d9")}" font-size="11" font-weight="${isSel || r.kind === "pareto" ? "600" : "400"}" text-anchor="${anchor}">${r.name}</text>`;
       }
 
       svg.innerHTML = out;

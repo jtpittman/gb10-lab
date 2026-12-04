@@ -615,7 +615,7 @@ def _aggregate_rollout_telemetry(turns: list[dict[str, Any]], wall_s: float) -> 
         }
     if len(turns) == 1:
         t0 = turns[0]
-        return {
+        out = {
             k: t0.get(k)
             for k in (
                 "prompt_tokens",
@@ -626,8 +626,11 @@ def _aggregate_rollout_telemetry(turns: list[dict[str, Any]], wall_s: float) -> 
                 "ttft_s",
                 "elapsed_s",
                 "draft_acceptance",
+                "finish_reason",
             )
         }
+        out["truncated_turns"] = 1 if t0.get("finish_reason") == "length" else 0
+        return out
     dec_rates = [float(t["decode_tok_s"]) for t in turns if (t.get("decode_tok_s") or 0) > 0]
     ttfts = [float(t["ttft_s"]) for t in turns if t.get("ttft_s") is not None]
     accepts = [float(t["draft_acceptance"]) for t in turns if t.get("draft_acceptance") is not None]
@@ -640,6 +643,8 @@ def _aggregate_rollout_telemetry(turns: list[dict[str, Any]], wall_s: float) -> 
         "ttft_s": round(st.median(ttfts), 4) if ttfts else 0.0,
         "elapsed_s": round(wall_s, 4),
         "draft_acceptance": round(st.mean(accepts), 4) if accepts else None,
+        "finish_reason": turns[-1].get("finish_reason"),
+        "truncated_turns": sum(1 for t in turns if t.get("finish_reason") == "length"),
     }
 
 
@@ -1121,13 +1126,15 @@ def _raw_completion_call(
     spec = raw.get("speculative") or {}
     msg = ((raw.get("choices") or [{}])[0]).get("message") or {}
     content = msg.get("content") or ""
+    reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
     prompt_tok = int(usage.get("prompt_tokens") or 0)
     cached_tok = int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
     comp_tok = int(usage.get("completion_tokens") or 0)
     ttft_s = float(tf.get("time_to_first_token") or 0.0)
-    prefill_s = float(tf.get("prefill_seconds") or ttft_s or 1e-6)
+    prefill_s = float(tf.get("prefill_seconds") or ttft_s or wall_s or 1e-6)
     tps = float(tf.get("tokens_per_second") or (comp_tok / max(1e-6, wall_s - ttft_s)))
-    sha = str(tf.get("token_sha256") or hashlib.sha256(content.encode("utf-8")).hexdigest())
+    fallback_text = f"{reasoning}\n{content}" if reasoning else content
+    sha = str(tf.get("token_sha256") or hashlib.sha256(fallback_text.encode("utf-8")).hexdigest())
     return {
         "wall_s": round(wall_s, 4),
         "ttft_s": round(ttft_s, 4),

@@ -289,3 +289,71 @@ def test_blind_task_builders_strip_ground_truth_fields() -> None:
     }
     bc = fsb._make_blind_code_task(code_raw)
     assert "tests" not in bc
+
+
+def test_client_numeric_reasoning_effort_and_truncation_telemetry(monkeypatch) -> None:
+    import io
+    import json
+    import urllib.request
+    import client as api_client
+
+    captured_bodies: list[dict] = []
+
+    class FakeResp:
+        def __init__(self, payload: dict) -> None:
+            self._buf = io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+        def read(self) -> bytes:
+            return self._buf.read()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        captured_bodies.append(json.loads(req.data.decode("utf-8")))
+        return FakeResp(
+            {
+                "choices": [
+                    {
+                        "finish_reason": "length",
+                        "message": {"role": "assistant", "content": "ok", "reasoning": "step1"},
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 20,
+                    "completion_tokens": 50,
+                    "completion_tokens_details": {"reasoning_tokens": 40},
+                },
+            }
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    cli_num = api_client.OpenAIClient(
+        base_url="http://127.0.0.1:8000/v1",
+        model="Inkling-2-Mini",
+        thinking="on",
+        reasoning_effort="0.5",
+    )
+    t_num = cli_num.chat_turn([{"role": "user", "content": "hi"}])
+    assert "reasoning_effort" not in captured_bodies[0]
+    assert captured_bodies[0]["chat_template_kwargs"]["reasoning_effort"] == 0.5
+    assert t_num["finish_reason"] == "length"
+    assert t_num["reasoning_tokens"] == 40
+
+    cli_named = api_client.OpenAIClient(
+        base_url="http://127.0.0.1:8000/v1",
+        model="Inkling-2-Mini",
+        thinking="on",
+        reasoning_effort="medium",
+    )
+    cli_named.chat_turn([{"role": "user", "content": "hi"}])
+    assert captured_bodies[1]["reasoning_effort"] == "medium"
+
+    summary = api_client.summarize_turn_telemetry([t_num], wall_s=2.0, n_tasks=1)
+    assert summary["total_reasoning_tokens"] == 40
+    assert summary["truncated_turns"] == 1
+    assert summary["truncation_rate"] == 1.0

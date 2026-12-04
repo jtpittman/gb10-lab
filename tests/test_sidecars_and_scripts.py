@@ -115,6 +115,7 @@ def test_serving_scripts_syntax_and_dry_run() -> None:
     serving = REPO_ROOT / "serving"
     scripts = [
         serving / "run-tensorfold.sh",
+        serving / "run-inkling.sh",
         serving / "mps-dual.sh",
         serving / "enforce-egress-drop.sh",
         serving / "llama-swap" / "run-gb10-llm.sh",
@@ -135,11 +136,31 @@ def test_serving_scripts_syntax_and_dry_run() -> None:
     assert "--decode-share" in out_tf
     assert "TF_FLASHNEXT_TREE_BRANCH=1" in out_tf
 
+    q27_dry = subprocess.run(
+        ["bash", str(serving / "run-tensorfold.sh"), "qwen27b-4bit", "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "--drafter-bits 4" in q27_dry.stdout
+    assert "--loop-guard" in q27_dry.stdout
+    assert "--kv-cache bf16" in q27_dry.stdout
+
+    ink_dry = subprocess.run(
+        ["bash", str(serving / "run-inkling.sh"), "sglang-mxfp8", "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "--speculative-algorithm DSPARK" in ink_dry.stdout
+    assert "--speculative-dspark-lm-head-dtype mxfp8" in ink_dry.stdout
+
     mps_dry = subprocess.run(
-        ["bash", str(serving / "mps-dual.sh"), "start", "gemma26b", "inkling-unc", "--dry-run"],
+        ["bash", str(serving / "mps-dual.sh"), "start", "qwen27b", "inkling", "--dry-run"],
         capture_output=True,
         text=True,
         check=True,
     )
     assert "CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=70" in mps_dry.stdout
     assert "CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=30" in mps_dry.stdout
+    assert "--drafter-bits 4" in mps_dry.stdout

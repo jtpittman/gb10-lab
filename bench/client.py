@@ -121,7 +121,14 @@ class OpenAIClient:
         elif eff_thinking == "on":
             body["chat_template_kwargs"] = {"enable_thinking": True}
         if eff_effort and eff_thinking != "off":
-            body["reasoning_effort"] = eff_effort
+            try:
+                num_effort = float(eff_effort)
+            except (TypeError, ValueError):
+                body["reasoning_effort"] = eff_effort
+            else:
+                ctk = dict(body.get("chat_template_kwargs") or {})
+                ctk["reasoning_effort"] = num_effort
+                body["chat_template_kwargs"] = ctk
 
         payload_bytes = json.dumps(body).encode("utf-8")
         with self._sem:
@@ -372,6 +379,8 @@ def summarize_turn_telemetry(turns: list[dict[str, Any]], wall_s: float, n_tasks
     prompt_sum = sum(t.get("prompt_tokens", 0) for t in turns)
     cached_sum = sum(t.get("cached_tokens", 0) for t in turns)
     comp_sum = sum(t.get("completion_tokens", 0) for t in turns)
+    reasoning_sum = sum(t.get("reasoning_tokens", 0) for t in turns)
+    truncated_turns = sum(1 for t in turns if t.get("finish_reason") == "length")
     dec_sorted = sorted(dec_rates)
     p10 = dec_sorted[max(0, int(0.10 * len(dec_sorted)))] if dec_sorted else 0.0
     return {
@@ -382,6 +391,9 @@ def summarize_turn_telemetry(turns: list[dict[str, Any]], wall_s: float, n_tasks
         "total_cached_tokens": cached_sum,
         "cache_hit_share": round(cached_sum / max(1, prompt_sum), 4),
         "total_completion_tokens": comp_sum,
+        "total_reasoning_tokens": reasoning_sum,
+        "truncated_turns": truncated_turns,
+        "truncation_rate": round(truncated_turns / max(1, len(turns)), 4),
         "aggregate_completion_tok_s": round(comp_sum / max(1e-6, wall_s), 2),
         "decode_tok_s_median": round(st.median(dec_rates), 2) if dec_rates else 0.0,
         "decode_tok_s_p10": round(p10, 2),
