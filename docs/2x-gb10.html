@@ -49,9 +49,9 @@
             <svg style="width:24px;height:12px;" viewBox="0 0 24 12"><line x1="0" y1="6" x2="24" y2="6" stroke="#2ecc71" stroke-width="2.5"/><circle cx="12" cy="6" r="4.2" fill="#2ecc71" stroke="#0b0f17" stroke-width="1.5"/></svg>
             Pareto Frontier (Healthy)
           </span>
-          <span class="legend-item"><span class="dot dot-blue"></span>DeepSeek-V4-Flash-0731 (NVFP4 + DSpark)</span>
+          <span class="legend-item"><span class="dot dot-blue"></span>DeepSeek-V4 / V4.1 (NVFP4 / GSQ-RCO)</span>
           <span class="legend-item"><span class="dot dot-purple"></span>GLM-5.3-Flash (320B NVFP4 + DFlash2)</span>
-          <span class="legend-item"><span class="dot dot-amber"></span>Other 2&times; GB10 Candidates</span>
+          <span class="legend-item"><span class="dot dot-amber"></span>hy4-flash (150 GiB MLA + SWA)</span>
           <span class="legend-item"><span class="dot dot-red"></span>Regression / Pruned</span>
         </div>
         <svg id="chart" viewBox="0 0 740 430"></svg>
@@ -87,8 +87,8 @@
       <table>
         <thead>
           <tr>
-            <th>2&times; GB10 Model (<code>150–191 GiB</code>)</th>
-            <th class="num">Weights</th>
+            <th>2&times; GB10 Model (<code>129–191 GiB</code> active)</th>
+            <th class="num">Active Weights</th>
             <th class="num">Stock 54-task</th>
             <th class="num">2026 STEM</th>
             <th class="num">Hard Code</th>
@@ -98,13 +98,22 @@
         </thead>
         <tbody>
           <tr>
+            <td><strong><code>DeepSeek-V4.1-Flash-1017</code></strong> (Oct 2026 · <code>GSQ-RCO IQ2_XXS</code>)</td>
+            <td class="num">128.8 GiB <span style="color:var(--muted);font-size:0.78em;">(+103G Engram)</span></td>
+            <td class="num"><strong>73.5%</strong></td>
+            <td class="num"><strong>77.3%</strong></td>
+            <td class="num"><strong>60.0%</strong></td>
+            <td class="num"><strong>83.3%</strong></td>
+            <td><strong>All-time OpenRouter stock #1</strong> (<code>427K</code> tok, <code>17/17</code> STEM &amp; <code>12/12</code> Code precision on completed!). NVFP4 is <code>400 GiB</code> (4&times; GB10), so testing <code>ISTA-DASLab GSQ-RCO IQ2_XXS</code> (<code>128.8 GiB</code> GPU + NVMe-<code>mmap</code> Engram, ~<code>100 GiB</code> free RAM + SWA) via <code>llama.cpp</code> RPC over 200GbE CX7</td>
+          </tr>
+          <tr>
             <td><strong><code>hy4-flash</code></strong> (MLA + sliding window)</td>
             <td class="num">150 GiB</td>
             <td class="num"><strong>63.4%</strong></td>
             <td class="num">63.6%</td>
             <td class="num"><strong>60.0%</strong></td>
             <td class="num">66.7%</td>
-            <td>OpenRouter stock screen #1 (<code>431K</code> tok); ~<code>75 GiB</code>/Spark leaves large <code>256K+</code> KV headroom · local <code>2&times;</code> bench queued</td>
+            <td>OpenRouter stock #2 (<code>431K</code> tok, <code>14/15</code> STEM &amp; <code>12/14</code> Code on completed); ~<code>75 GiB</code>/Spark leaves large <code>256K+</code> KV headroom · local <code>llama.cpp</code> RPC bench next</td>
           </tr>
           <tr>
             <td><strong><code>DeepSeek-V4-Flash-0731-NVFP4</code></strong> (<code>B12X</code> + 3-stage <code>DSpark</code>)</td>
@@ -113,7 +122,7 @@
             <td class="num">63.6%</td>
             <td class="num">30.0%</td>
             <td class="num">66.7%</td>
-            <td><strong>Measured <code>TP=2</code>:</strong> <code>65.2</code> solo &middot; <code>29.2</code> c=4 &middot; <code>123.5</code> c=8 agg &middot; <code>185K</code> FP8 KV tok (<code>1.41&times;</code> @ 131K; <code>DCP=2</code> unsupported on B12X) &middot; local <code>low</code> + <code>ablit-a05</code> in progress</td>
+            <td><strong>Measured local <code>TP=2</code>:</strong> <code>65.2</code> solo &middot; <code>29.2</code> c=4 &middot; <code>123.5</code> c=8 agg &middot; <code>185K</code> FP8 KV (<code>1.41&times;</code> @ 131K; <code>DCP=2</code> unsupported on B12X). Local <code>12K</code> cap run plotted above (<code>36.9% @ 43.2 t/hr</code>; <code>13/13</code> STEM &amp; <code>2/2</code> Code on completed, <code>18/20</code> Code truncated at <code>12K</code>)</td>
           </tr>
           <tr>
             <td><strong><code>GLM-5.3-Flash-NVFP4</code></strong> (320B-A18B + <code>DFlash2</code>)</td>
@@ -121,17 +130,8 @@
             <td class="num">50.3%</td>
             <td class="num">40.9%</td>
             <td class="num">35.0%</td>
-            <td class="num"><strong>75.0%</strong></td>
+            <td class="num">75.0%</td>
             <td>OpenRouter stock screen (<code>9/22</code> STEM trunc @ 16K); local <code>TP=2</code> base vs <code>DFlash2</code> + <code>ablit-a05</code> queued</td>
-          </tr>
-          <tr>
-            <td><code>DeepSeek-V4.1-Flash-1017</code> (Oct 2026)</td>
-            <td class="num">~165 GiB</td>
-            <td class="num"><em>running</em></td>
-            <td class="num">—</td>
-            <td class="num">—</td>
-            <td class="num">—</td>
-            <td>OpenRouter stock screen in progress (<code>spark-vllm-b12x</code> carries native V4.1 B12X support)</td>
           </tr>
         </tbody>
       </table>
@@ -140,16 +140,36 @@
 
   <script src="pareto-chart.js"></script>
   <script>
-    const RUNS = [];
+    const RUNS = [
+      {
+        id: "dsv4-0731-tp2-low-12k",
+        name: "DeepSeek-V4-Flash-0731 NVFP4 (TP=2, low, 12K)",
+        short: "DS-V4-0731 (low, 12K)",
+        kind: "dsv4",
+        tph: 43.2,
+        solo: 65.2,
+        tps: 29.2,
+        p10: 24.8,
+        comp: 36.9,
+        full: null,
+        stem: 59.1,
+        code: 10.0,
+        ctf: 41.7,
+        cfg: "2× GB10 TP=2 · vLLM B12X + 3-stage DSpark K=5 · FP8 KV (185K tok, 1.41× @ 131K) · effort=low · temp=0.6 · 12K cap",
+        note: "First end-to-end 2× GB10 TP=2 measurement over dual-rail 200GbE ConnectX-7 RoCEv2 (65.2 tok/s solo at 4.62 accept len, 123.5 tok/s c=8 agg, 862 tok/s cold 8K prefill). Precision on completed tasks was 100% (13/13 STEM, 2/2 Code), but 18/20 Hard Code and 9/22 STEM truncated at the 12K cap (vLLM V2 thinking_token_budget times out under DSpark, and B12X does not support DCP=2).",
+        dx: 0,
+        dy: -16
+      }
+    ];
 
     window.initParetoPage({
       runs: RUNS,
-      emptyBadge: "Local TP=2 Runs Active",
-      emptyChartTitle: "2× GB10 (TP=2) Local Runs In Progress",
-      emptyChartSubtitle: "DeepSeek-V4-Flash-0731 TP=2 measured at 65.2 tok/s solo (185K FP8 KV); local 54-task suite completing now. Stock OpenRouter screens live in table below.",
-      emptyInspectorTitle: "2× GB10 (TP=2) Over 200GbE ConnectX-7",
-      emptyInspectorCfg: "243 GiB unified LPDDR5X · dual-rail RoCEv2 (0.36ms jumbo RTT) · UID 9900 zero-egress",
-      emptyInspectorNote: "First local TP=2 speed-gate complete (DeepSeek-V4-Flash-0731: 65.2 solo, 29.2 c=4, 123.5 c=8 agg, 185K KV tokens). Local 54-task runs will plot here automatically once finished; hosted stock screening results are shown separately below."
+      defaultSelectedId: "dsv4-0731-tp2-low-12k",
+      xMeta: {
+        tph:  { label: "End-to-End Suite Throughput (Tasks / Hour) →", min: 20, max: 110, ticks: [30, 50, 70, 90] },
+        solo: { label: "Solo <think> Decode Speed (tok/s) →", min: 20, max: 100, ticks: [30, 50, 70, 90] },
+        tps:  { label: "4-Stream <think> Median Decode (tok/s) →", min: 10, max: 60, ticks: [20, 30, 40, 50] }
+      }
     });
   </script>
 </body>

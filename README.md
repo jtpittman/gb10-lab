@@ -135,11 +135,13 @@ Dual-rail 200GbE ConnectX-7 RoCEv2 (`MTU 9000` jumbo frames, `0.36ms` RTT, `NCCL
 
 - **Measured `DeepSeek-V4-Flash-0731-NVFP4` (`165 GiB`, `TP=2`, `B12X` + 3-stage `DSpark K=5`, `FP8` KV):**
   - `speed-gate`: **`65.2 tok/s` solo** (`4.62` mean accept length, `72.5%` draft acceptance), **`29.2 / 24.8 tok/s` `c=4`** (`85.0` agg), **`20.2 tok/s` `c=8` (`123.5` agg)**, `862 tok/s` cold 8K prefill.
+  - Local 54-task (`effort=low, temp=0.6, 12K` cap): **`36.9%` at `43.2 tasks/hr`** (`59.1%` STEM [`13/13` completed, 9 trunc], `10.0%` Code [`2/2` completed, 18/20 trunc], `41.7%` CTF).
   - **KV capacity & `sm_121` caveats:** `85.1 GiB`/node weights leaves `11.62 GiB`/node FP8 KV (`185,074` tokens = `1.41×` at `131K` context). `B12X` compressed sparse MLA raises `NotImplementedError` on `--decode-context-parallel-size 2` (`DCP=2`), and vLLM V2 `thinking_token_budget` times out under `DSpark` (`RPC call to sample_tokens timed out`).
 - **Hosted OpenRouter stock screening (`16K` cap, same 54-task suite — accuracy reference only, not plotted as local GB10 throughput):**
-  - `hy4-flash` (`150 GiB`, MLA + sliding window): **`63.4%`** (`63.6%` STEM, **`60.0%`** Hard Code, `66.7%` CTF)
+  - **`DeepSeek-V4.1-Flash-1017`** (`effort=low`): **`73.5%` all-time high** (**`77.3%`** STEM [`17/17` completed], **`60.0%`** Hard Code [`12/12` completed], **`83.3%`** CTF [`10/12`], `427K` tok). Because `NVFP4` is `400 GiB` (4× GB10), local 2× GB10 evaluation uses `ISTA-DASLab` `GSQ-RCO IQ2_XXS` (`128.8 GiB` backbone + `103 GiB` NVMe-`mmap` Engram via `llama.cpp` RPC).
+  - **`hy4-flash`** (`150 GiB`, MLA + sliding window): **`63.4%`** (`63.6%` STEM, **`60.0%`** Hard Code, `66.7%` CTF, `431K` tok)
   - `DeepSeek-V4-Flash-0731` (`165 GiB`, `effort=low`): **`53.4%`** (`63.6%` STEM, `30.0%` Hard Code, `66.7%` CTF)
-  - `GLM-5.3-Flash` (`191 GiB`, `effort=high`): **`50.3%`** (`40.9%` STEM, `35.0%` Hard Code, **`75.0%`** CTF)
+  - `GLM-5.3-Flash` (`191 GiB`, `effort=high`): **`50.3%`** (`40.9%` STEM, `35.0%` Hard Code, `75.0%` CTF)
 
 ## 1× GB10 Co-Residency & Cross-Family Complementarity (Multi-Model)
 
