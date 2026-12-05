@@ -32,6 +32,7 @@
         <button data-x="tph" class="active">X-Axis: Throughput (tasks/hr)</button>
         <button data-x="solo">X-Axis: Solo &lt;think&gt; (tok/s)</button>
         <button data-x="tps">X-Axis: c=4 &lt;think&gt; (tok/s)</button>
+        <button id="toggle-ref" type="button" class="active">Hide 1&times; GB10 Frontier Reference</button>
         <button id="toggle-regressed" type="button">Show Regressions / Pruned</button>
       </div>
       <div class="ctrl-group" id="y-btns">
@@ -47,7 +48,11 @@
         <div class="legend">
           <span class="legend-item">
             <svg style="width:24px;height:12px;" viewBox="0 0 24 12"><line x1="0" y1="6" x2="24" y2="6" stroke="#2ecc71" stroke-width="2.5"/><circle cx="12" cy="6" r="4.2" fill="#2ecc71" stroke="#0b0f17" stroke-width="1.5"/></svg>
-            Pareto Frontier (Healthy)
+            2&times; GB10 Pareto Frontier
+          </span>
+          <span class="legend-item">
+            <svg style="width:24px;height:12px;" viewBox="0 0 24 12"><line x1="0" y1="6" x2="24" y2="6" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="4,3"/><path d="M 12 2 L 16 6 L 12 10 L 8 6 Z" fill="#0d131f" stroke="#38bdf8" stroke-width="1.6"/></svg>
+            1&times; GB10 Frontier Reference (Single-Pass /v1)
           </span>
           <span class="legend-item"><span class="dot dot-blue"></span>DeepSeek-V4 / V4.1 (NVFP4 / GSQ-RCO)</span>
           <span class="legend-item"><span class="dot dot-purple"></span>GLM-5.3-Flash (320B NVFP4 + DFlash2)</span>
@@ -200,8 +205,99 @@
       }
     ];
 
+    const REF_1X_FRONTIER = [
+      {
+        id: "ref-1x-flashnext-a05",
+        name: "1× GB10 #1: Flash-Next α=0.5 (TensorFold)",
+        short: "1× Flash-Next α=0.5",
+        kind: "pareto",
+        tph: 65.2,
+        solo: 77.6,
+        tps: 42.5,
+        p10: 37.1,
+        comp: 67.7,
+        full: 45.1,
+        stem: 68.2,
+        code: 60.0,
+        ctf: 75.0,
+        cfg: "1× GB10 (121 GiB) · TensorFold v1.2.7 + 0007/0010/0011 · BF16 KV · α=0.5 QSA blend · strictly single-pass /v1",
+        note: "1× GB10 single-pass /v1 champion (67.7% 54-task, 45.1% 85-task). Shown here as a direct apples-to-apples reference on the exact same 54-task harness."
+      },
+      {
+        id: "ref-1x-qwen4-tb16k",
+        name: "1× GB10: Qwen4-35B-A3B + DFlash2 (tb=16K/20K)",
+        short: "1× Qwen4-35B (tb=16K)",
+        kind: "qwen4",
+        tph: 63.8,
+        solo: 86.0,
+        tps: 77.7,
+        p10: 59.8,
+        comp: 62.6,
+        full: null,
+        stem: 72.7,
+        code: 40.0,
+        ctf: 75.0,
+        cfg: "1× GB10 (121 GiB) · SGLang + DFlash2 (block 8, BF16 KV) · tb=16K/20K · temp=1.0/0.95/20 · strictly single-pass /v1",
+        note: "1× GB10 #1 single-pass 2026 STEM (72.7% with 16K thinking budget) and #1 c=8 aggregate (355.7 tok/s), though 35 pts behind DeepSeek-V4.1-1017 on Hard Code (40.0% vs 75.0%)."
+      },
+      {
+        id: "ref-1x-inkling-low",
+        name: "1× GB10: Inkling-2-Mini (vLLM dspark K=7, low)",
+        short: "1× Inkling-2-Mini",
+        kind: "inkling",
+        tph: 68.3,
+        solo: 59.1,
+        tps: 40.3,
+        p10: 36.3,
+        comp: 51.6,
+        full: 40.6,
+        stem: 68.2,
+        code: 45.0,
+        ctf: 41.7,
+        cfg: "1× GB10 (121 GiB) · vLLM nightly + dspark K=7 · effort=low · temp=0.6 · strictly single-pass /v1",
+        note: "19 GB looped MoE single-pass reference on 1× GB10."
+      },
+      {
+        id: "ref-1x-qwen4-tb8k",
+        name: "1× GB10: Qwen4-35B-A3B + DFlash2 (tb=8K/12K)",
+        short: "1× Qwen4-35B (tb=8K)",
+        kind: "qwen4",
+        tph: 98.4,
+        solo: 86.0,
+        tps: 77.7,
+        p10: 59.8,
+        comp: 46.1,
+        full: null,
+        stem: 50.0,
+        code: 30.0,
+        ctf: 58.3,
+        cfg: "1× GB10 (121 GiB) · SGLang + DFlash2 (block 8, BF16 KV) · tb=8K/12K · strictly single-pass /v1",
+        note: "High-throughput 1× GB10 Pareto point (98.4 tasks/hr)."
+      },
+      {
+        id: "ref-1x-qwen27b-tb4k",
+        name: "1× GB10: Qwen3.8-27B Dense + DFlash2 (tb=4K)",
+        short: "1× Qwen3.8-27B (tb=4K)",
+        kind: "qwen27b",
+        tph: 108.1,
+        solo: 87.0,
+        tps: 86.2,
+        p10: 55.9,
+        comp: 38.9,
+        full: null,
+        stem: 31.8,
+        code: 35.0,
+        ctf: 50.0,
+        cfg: "1× GB10 (121 GiB) · TensorFold + DFlash2 (5.84× lossless) · tb=4096 · strictly single-pass /v1",
+        note: "Fastest 1× GB10 single-pass throughput reference (108.1 tasks/hr, 87.0 tok/s solo)."
+      }
+    ];
+
     window.initParetoPage({
       runs: RUNS,
+      refRuns: REF_1X_FRONTIER,
+      defaultShowRef: true,
+      refBadge: "1× GB10 Reference (Single-Pass /v1)",
       defaultSelectedId: "dsv41-1017-iq2xxs-2x-tb10k-lora04",
       xMeta: {
         tph:  { label: "End-to-End Suite Throughput (Tasks / Hour) →", min: 0, max: 60, ticks: [10, 20, 30, 40, 50] },

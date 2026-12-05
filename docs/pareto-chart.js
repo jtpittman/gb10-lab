@@ -40,9 +40,10 @@
 
   window.initParetoPage = function initParetoPage(cfg) {
     const runs = Array.isArray(cfg.runs) ? cfg.runs : [];
+    const refRuns = Array.isArray(cfg.refRuns) ? cfg.refRuns : [];
     const kindColors = Object.assign({}, DEFAULT_KIND_COLORS, cfg.kindColors || {});
     const yMeta = Object.assign({}, DEFAULT_Y_META, cfg.yMeta || {});
-    const xMetaMap = Object.assign(
+    const baseXMetaMap = Object.assign(
       {
         tph:  autoXMeta(runs, "tph",  "End-to-End Suite Throughput (Tasks / Hour) →"),
         solo: autoXMeta(runs, "solo", "Solo <think> Decode Speed (tok/s) →"),
@@ -50,10 +51,16 @@
       },
       cfg.xMeta || {}
     );
+    const refXMetaMap = {
+      tph:  autoXMeta(runs.concat(refRuns), "tph",  "End-to-End Suite Throughput (Tasks / Hour) →"),
+      solo: autoXMeta(runs.concat(refRuns), "solo", "Solo <think> Decode Speed (tok/s) →"),
+      tps:  autoXMeta(runs.concat(refRuns), "tps",  "4-Stream <think> Median Decode (tok/s) →")
+    };
 
     let xKey = "tph";
     let yKey = "comp";
     let showRegressed = false;
+    let showRef = Boolean(cfg.defaultShowRef && refRuns.length);
     let selectedId = cfg.defaultSelectedId || (runs[0] ? runs[0].id : null);
 
     function visibleRuns() {
@@ -90,12 +97,14 @@
         return;
       }
       const vis = visibleRuns();
-      const r = runs.find(d => d.id === selectedId) || vis[0] || runs[0];
+      const allKnown = showRef ? runs.concat(refRuns) : runs;
+      const r = allKnown.find(d => d.id === selectedId) || vis[0] || runs[0];
+      const isRef = refRuns.some(d => d.id === r.id);
       const fSet = computeHealthyFrontier(runs);
-      const isReg = r.kind === "regressed";
-      const isPareto = !isReg && fSet.has(r.id);
-      const badgeCls = isReg ? "badge-kill" : (isPareto ? "badge-pareto" : "badge-dom");
-      const badgeTxt = isReg ? "Regression / Pruned" : (isPareto ? "Pareto-Optimal Frontier" : "Healthy Baseline");
+      const isReg = !isRef && r.kind === "regressed";
+      const isPareto = !isRef && !isReg && fSet.has(r.id);
+      const badgeCls = isRef ? "badge-pending" : (isReg ? "badge-kill" : (isPareto ? "badge-pareto" : "badge-dom"));
+      const badgeTxt = isRef ? (cfg.refBadge || "1× GB10 Reference (Single-Pass /v1)") : (isReg ? "Regression / Pruned" : (isPareto ? "Pareto-Optimal Frontier" : "Healthy Baseline"));
       const bars = [
         ["Overall (54-task)", r.comp, "#2ecc71"],
         ["2026 STEM", r.stem, "#a855f7"],
@@ -169,9 +178,11 @@
       const W = 740, H = 430, L = 58, R = 24, T = 22, B = 48;
       const pw = W - L - R, ph = H - T - B;
 
-      const xm = xMetaMap[xKey];
+      const activeRefs = showRef ? refRuns : [];
+      const allPlotPts = pts.concat(activeRefs);
+      const xm = (showRef && activeRefs.length) ? refXMetaMap[xKey] : baseXMetaMap[xKey];
       const xMin = xm.min, xMax = xm.max;
-      const ys = pts.map(d => d[yKey]);
+      const ys = allPlotPts.map(d => d[yKey]);
       const yMin = Math.max(0, Math.floor((Math.min(...ys) - 6) / 5) * 5);
       const yMax = Math.min(100, Math.ceil((Math.max(...ys) + 7) / 5) * 5);
 
@@ -192,6 +203,28 @@
       out += `<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="none" stroke="#243047"/>`;
       out += `<text x="${L + pw / 2}" y="${H - 10}" fill="#93a3bc" font-size="12" font-weight="600" text-anchor="middle">${xm.label}</text>`;
       out += `<text x="16" y="${T + ph / 2}" fill="#93a3bc" font-size="12" font-weight="600" text-anchor="middle" transform="rotate(-90 16 ${T + ph / 2})">${yMeta[yKey].label}</text>`;
+
+      // Optional dashed 1× GB10 reference frontier staircase (drawn behind main 2× frontier)
+      if (activeRefs.length > 0) {
+        const refFrontSet = computeHealthyFrontier(activeRefs);
+        const refFrontPts = activeRefs
+          .filter(r => refFrontSet.has(r.id))
+          .sort((a, b) => (a[xKey] - b[xKey]) || (b[yKey] - a[yKey]));
+        if (refFrontPts.length > 0) {
+          let rStair = `M ${sx(xMin).toFixed(1)} ${sy(refFrontPts[0][yKey]).toFixed(1)}`;
+          for (let i = 0; i < refFrontPts.length; i++) {
+            const p = refFrontPts[i];
+            const px = sx(p[xKey]), py = sy(p[yKey]);
+            rStair += ` L ${px.toFixed(1)} ${py.toFixed(1)}`;
+            if (i + 1 < refFrontPts.length) {
+              rStair += ` L ${px.toFixed(1)} ${sy(refFrontPts[i + 1][yKey]).toFixed(1)}`;
+            } else {
+              rStair += ` L ${px.toFixed(1)} ${sy(yMin).toFixed(1)}`;
+            }
+          }
+          out += `<path d="${rStair}" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="5,4" opacity="0.65"/>`;
+        }
+      }
 
       // Solid green step-function Pareto frontier + soft shaded region across healthy configs
       const frontierSet = computeHealthyFrontier(pts);
@@ -216,17 +249,20 @@
         out += `<path d="${stair}" fill="none" stroke="#2ecc71" stroke-width="2.5"/>`;
       }
 
-      // Deterministic collision-free label placement
-      const labels = pts.map(r => {
+      // Deterministic collision-free label placement (main points + optional 1× reference points)
+      const refIds = new Set(activeRefs.map(r => r.id));
+      const labels = allPlotPts.map(r => {
+        const isRef = refIds.has(r.id);
+        const labelTxt = r.short || r.name;
         const px = sx(r[xKey]), py = sy(r[yKey]);
-        const w = r.name.length * 6.0 + 8;
+        const w = labelTxt.length * 6.0 + 8;
         const goRight = px < L + pw * 0.54;
         let anchor = goRight ? "start" : "end";
         let tx = goRight ? px + 11 : px - 11;
         let x0 = anchor === "end" ? tx - w : tx;
         if (x0 < L + 4) { anchor = "start"; tx = px + 11; x0 = tx; }
         if (x0 + w > W - 8) { anchor = "end"; tx = px - 11; x0 = tx - w; }
-        return { r, px, py, tx, ty: py + 4, anchor, w, x0, x1: x0 + w };
+        return { r, isRef, labelTxt, px, py, tx, ty: py + 4, anchor, w, x0, x1: x0 + w };
       });
 
       const placed = [];
@@ -262,9 +298,23 @@
       }
 
       for (const lb of labels) {
-        const { r, px, py, tx, ty, anchor } = lb;
+        const { r, isRef, labelTxt, px, py, tx, ty, anchor } = lb;
         const isSel = r.id === selectedId;
-        const isFront = frontierSet.has(r.id);
+        const isFront = !isRef && frontierSet.has(r.id);
+
+        if (isRef) {
+          const rad = isSel ? 7.2 : 5.4;
+          const dPath = `M ${px} ${(py - rad).toFixed(1)} L ${(px + rad).toFixed(1)} ${py} L ${px} ${(py + rad).toFixed(1)} L ${(px - rad).toFixed(1)} ${py} Z`;
+          if (isSel) {
+            out += `<circle cx="${px}" cy="${py}" r="11.5" fill="none" stroke="#38bdf8" stroke-width="1.8" opacity="0.55"/>`;
+          }
+          if (Math.hypot(tx - px, ty - py) > 18) {
+            out += `<line x1="${px}" y1="${py}" x2="${anchor === "start" ? tx - 2 : tx + 2}" y2="${ty - 3}" stroke="#334155" stroke-width="1" stroke-dasharray="2,2"/>`;
+          }
+          out += `<path class="pt" data-id="${r.id}" d="${dPath}" fill="#0d131f" stroke="#38bdf8" stroke-width="2"/>`;
+          out += `<text class="pt" data-id="${r.id}" x="${tx}" y="${ty}" fill="${isSel ? "#e0f2fe" : "#7dd3fc"}" font-size="10.5" font-weight="${isSel ? "600" : "400"}" text-anchor="${anchor}" opacity="${isSel ? "1" : "0.85"}">${labelTxt}</text>`;
+          continue;
+        }
 
         const fill = kindColors[r.kind] || "#94a3b8";
         const stroke = isFront ? "#2ecc71" : "#0b0f17";
@@ -277,7 +327,7 @@
           out += `<line x1="${px}" y1="${py}" x2="${anchor === "start" ? tx - 2 : tx + 2}" y2="${ty - 3}" stroke="#334155" stroke-width="1" stroke-dasharray="2,2"/>`;
         }
         out += `<circle class="pt" data-id="${r.id}" cx="${px}" cy="${py}" r="${isSel ? 8.0 : (isFront ? 6.8 : 5.6)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
-        out += `<text class="pt" data-id="${r.id}" x="${tx}" y="${ty}" fill="${isSel ? "#ffffff" : (r.kind === "regressed" ? "#fca5a5" : "#e2e8f0")}" font-size="11" font-weight="${isSel || isFront ? "600" : "400"}" text-anchor="${anchor}">${r.name}</text>`;
+        out += `<text class="pt" data-id="${r.id}" x="${tx}" y="${ty}" fill="${isSel ? "#ffffff" : (r.kind === "regressed" ? "#fca5a5" : "#e2e8f0")}" font-size="11" font-weight="${isSel || isFront ? "600" : "400"}" text-anchor="${anchor}">${labelTxt}</text>`;
       }
 
       svg.innerHTML = out;
@@ -306,6 +356,22 @@
         showRegressed = !showRegressed;
         this.classList.toggle("active", showRegressed);
         this.textContent = showRegressed ? "Hide Regressions / Pruned" : "Show Regressions / Pruned";
+        renderAll();
+      });
+    }
+    const refToggleBtn = document.getElementById("toggle-ref");
+    if (refToggleBtn && refRuns.length) {
+      const syncRefBtn = () => {
+        refToggleBtn.classList.toggle("active", showRef);
+        refToggleBtn.textContent = showRef ? "Hide 1× GB10 Frontier Reference" : "Show 1× GB10 Frontier Reference";
+      };
+      syncRefBtn();
+      refToggleBtn.addEventListener("click", () => {
+        showRef = !showRef;
+        if (!showRef && refRuns.some(d => d.id === selectedId)) {
+          selectedId = cfg.defaultSelectedId || (runs[0] ? runs[0].id : null);
+        }
+        syncRefBtn();
         renderAll();
       });
     }
