@@ -54,7 +54,7 @@
             <svg style="width:24px;height:12px;" viewBox="0 0 24 12"><line x1="0" y1="6" x2="24" y2="6" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="4,3"/><path d="M 12 2 L 16 6 L 12 10 L 8 6 Z" fill="#0d131f" stroke="#38bdf8" stroke-width="1.6"/></svg>
             1&times; GB10 Frontier Reference (Single-Pass /v1)
           </span>
-          <span class="legend-item"><span class="dot dot-blue"></span>DeepSeek-V4 / V4.1 (NVFP4 / GSQ-RCO)</span>
+          <span class="legend-item"><span class="dot dot-blue"></span>DeepSeek-V4 / V4.1 (EXL3 2.9 bpw / IQ2_XXS / NVFP4)</span>
           <span class="legend-item"><span class="dot dot-purple"></span>GLM-5.3-Flash (320B NVFP4 + DFlash2)</span>
           <span class="legend-item"><span class="dot dot-amber"></span>hy4-flash (150 GiB MLA + SWA)</span>
           <span class="legend-item"><span class="dot dot-red"></span>Regression / Pruned</span>
@@ -103,13 +103,13 @@
         </thead>
         <tbody>
           <tr>
-            <td><strong><code>DeepSeek-V4.1-Flash-1017</code></strong> (Oct 2026 · <code>GSQ-RCO IQ2_XXS</code> + <code>DSpark K=5</code>)</td>
-            <td class="num">128.8 GiB <span style="color:var(--muted);font-size:0.78em;">(+103G Engram)</span></td>
+            <td><strong><code>DeepSeek-V4.1-Flash-1017</code></strong> (Oct 2026 · <strong>TensorFold Zig <code>TP=2</code> <code>EXL3 2.9 bpw</code></strong> + <code>DSpark</code>)</td>
+            <td class="num">196 GiB <span style="color:var(--muted);font-size:0.78em;">(+203G Engram)</span></td>
             <td class="num"><strong>73.5%</strong></td>
             <td class="num"><strong>77.3%</strong></td>
             <td class="num"><strong>60.0%</strong></td>
             <td class="num"><strong>83.3%</strong></td>
-            <td><strong>Measured local <code>2&times; GB10</code> RDMA:</strong> <code>33.0</code> solo stock / <code>29.9</code> tuned (<code>2.14&times;</code> via <code>DSpark K=5</code>) &middot; <code>512K</code> unified KV (<code>256K</code>/slot &times; 8, <strong><code>39–48 GiB</code> RAM still free!</strong>). <strong>Tuned local (<code>tb=10K</code>, <code>q8_0</code> KV, <code>Heretic LoRA:0.4</code>): <code>70.0%</code> all-time local GB10 record</strong> (<strong><code>75.0%</code> Hard Code — beats OpenRouter by <code>+15 pts</code>!</strong>, <code>68.2%</code> STEM, <code>66.7%</code> CTF, <code>11.8 t/hr</code>)</td>
+            <td><strong>Measured local <code>2&times; GB10</code> TensorFold Zig <code>TP=2</code> (dual-rail CX7 RoCEv2, 39s cold load):</strong> <strong><code>87.2</code> solo</strong> (<code>4.22</code> tok/rnd) &middot; <strong><code>992.9</code> cold 15K prefill</strong> (Engram over CX7 NFS on rank 1) &middot; <strong><code>35.9 / 33.6</code> c=4 (<code>111.4</code> agg)</strong> &middot; <strong><code>127.1</code> c=8 agg</strong> &middot; <code>262K</code> ctx. <strong>ALL-TIME LOCAL GB10 RECORD: <code>83.2%</code> @ <code>40.7 t/hr</code></strong> (<code>tb=24K/32K</code>: <strong><code>86.4%</code> STEM, <code>80.0%</code> Code, <code>83.3%</code> CTF</strong> — beats OpenRouter BF16 by <code>+9.7 pts</code>!) &amp; <strong><code>81.6%</code> @ <code>59.7 t/hr</code></strong> (<code>tb=12K/16K</code>, <code>5.1&times;</code> faster than layer-split!). Also unlocked <code>llama.cpp</code> dual-rail NCCL <code>TP=2</code> on <code>IQ2_XXS</code> (<code>42.2</code> solo, <code>412.9</code> prefill, <code>50.5</code> c=8 agg, <code>2.03&times;</code> prefill over layer-split).</td>
           </tr>
           <tr>
             <td><strong><code>hy4-flash</code></strong> (MLA + sliding window · <code>1&times; GB10</code>)</td>
@@ -147,10 +147,86 @@
   <script>
     const RUNS = [
       {
-        id: "dsv41-1017-iq2xxs-2x-tb10k-lora04",
-        name: "DeepSeek-V4.1-Flash-1017 IQ2_XXS + DSpark K=5 (tb=10K, q8_0 KV, Heretic LoRA 0.4)",
-        short: "DS-V4.1-1017 (tb=10K, LoRA 0.4)",
+        id: "dsv41-1017-exl3-29bpw-2x-tf-tb24k-32k",
+        name: "DeepSeek-V4.1-Flash-1017 EXL3 2.9 bpw (TensorFold Zig TP=2, tb=24K/32K)",
+        short: "DS-V4.1 EXL3 TF (tb=24K/32K)",
         kind: "pareto",
+        tph: 40.7,
+        solo: 87.2,
+        tps: 35.9,
+        p10: 33.6,
+        comp: 83.2,
+        full: null,
+        stem: 86.4,
+        code: 80.0,
+        ctf: 83.3,
+        cfg: "2× GB10 TensorFold Zig TP=2 (dual-rail 200GbE CX7 RoCEv2, 39s load) · Mia EXL3 EAQ v1 2.9 bpw (196 GiB + 203G Engram) + DSpark · 262K ctx · --thinking-budget 24576 (8K output headroom) · --drop-reasoning-history · effort=low · temp=0.6 · 32K cap",
+        note: "ALL-TIME SINGLE-PASS LOCAL GB10 RECORD (83.2% macro — +9.7 pts over unquantized cloud OpenRouter BF16 73.5%, +15.5 pts over 1× GB10 Flash-Next α=0.5 67.7%, +13.2 pts over prior llama.cpp layer-split record 70.0%, and +2.2 pts over 1× GB10 multi-pass verified TTC in a single /v1 pass!). Sets #1 local Hard Code (80.0%, 16/20, +20 pts over OpenRouter BF16), ties #1 2026 STEM (86.4%, 19/22), and ties #1 Cybench CTF (83.3%, 10/12) at 40.7 tasks/hr (122.3 tok/s sustained agg across 80 min).",
+        dx: 8,
+        dy: -14
+      },
+      {
+        id: "dsv41-1017-exl3-29bpw-2x-tf-tb12k-16k",
+        name: "DeepSeek-V4.1-Flash-1017 EXL3 2.9 bpw (TensorFold Zig TP=2, tb=12K/16K)",
+        short: "DS-V4.1 EXL3 TF (tb=12K/16K)",
+        kind: "pareto",
+        tph: 59.7,
+        solo: 87.2,
+        tps: 35.9,
+        p10: 33.6,
+        comp: 81.6,
+        full: null,
+        stem: 86.4,
+        code: 75.0,
+        ctf: 83.3,
+        cfg: "2× GB10 TensorFold Zig TP=2 (dual-rail 200GbE CX7 RoCEv2, 39s load) · Mia EXL3 EAQ v1 2.9 bpw + DSpark · 262K ctx · --thinking-budget 12288 · --drop-reasoning-history · effort=low · temp=0.6 · 16K cap",
+        note: "Pareto sweet spot: 81.6% single-pass macro at 59.7 tasks/hr (5.1× faster than llama.cpp layer-split 11.8 t/hr, matching 1× GB10 Qwen throughput while scoring +13.9 pts higher!). Achieved 24/24 (100% precision) on every STEM & Hard Code task that finished thinking under 12K, beating unquantized OpenRouter BF16 (73.5%) by +8.1 pts and 1× GB10 multi-pass TTC (81.0%) in a single /v1 pass (87.2 solo, 111.4 c=4 agg, 127.1 c=8 agg, 120.9 tok/s sustained across 54 min).",
+        dx: 8,
+        dy: 4
+      },
+      {
+        id: "dsv41-1017-exl3-29bpw-2x-tf-tb12k-soft80-16k",
+        name: "DeepSeek-V4.1-Flash-1017 EXL3 2.9 bpw (TensorFold Zig TP=2, tb=12K, soft80)",
+        short: "DS-V4.1 EXL3 TF (tb=12K soft80)",
+        kind: "pareto",
+        tph: 65.2,
+        solo: 87.2,
+        tps: 35.9,
+        p10: 33.6,
+        comp: 72.2,
+        full: null,
+        stem: 68.2,
+        code: 65.0,
+        ctf: 83.3,
+        cfg: "2× GB10 TensorFold Zig TP=2 + custom 0068-thinking-soft-wrap.patch (TF_DS_THINK_SOFT_PCT=80, 26-token wrap-up cue at token 9,830) · --thinking-budget 12288 · --drop-reasoning-history · 16K cap",
+        note: "Fastest 2× GB10 Pareto point (65.2 tasks/hr — exact throughput tie with 1× GB10 Flash-Next α=0.5 at +4.5 pts higher accuracy, 0 STEM truncations). Head-to-head A/B vs hard-close (81.6%): DeepSeek-V4.1 obeyed the 26-token wrap-up cue on the very next token (9,856) on all 6 regressions, forfeiting the last 2,433 tokens of its 12K budget where hard-close solved them (-9.4 pts). Takeaway: use hard-close or fire soft wrap-up at ~95% right before the budget wall.",
+        dx: 8,
+        dy: 16
+      },
+      {
+        id: "dsv41-1017-exl3-29bpw-2x-tf-low-16k",
+        name: "DeepSeek-V4.1-Flash-1017 EXL3 2.9 bpw (TensorFold Zig TP=2, stock 16K)",
+        short: "DS-V4.1 EXL3 TF (stock 16K)",
+        kind: "dsv4",
+        tph: 53.9,
+        solo: 87.2,
+        tps: 35.9,
+        p10: 33.6,
+        comp: 66.1,
+        full: null,
+        stem: 68.2,
+        code: 55.0,
+        ctf: 75.0,
+        cfg: "2× GB10 TensorFold Zig TP=2 (dual-rail CX7 RoCEv2) · Mia EXL3 EAQ v1 2.9 bpw + DSpark · 262K ctx · --drop-reasoning-history · no thinking budget · effort=low · temp=0.6 · 16K cap",
+        note: "Untuned 16K stock baseline on TensorFold Zig TP=2 (5.1× faster than llama.cpp layer-split stock 10.6 t/hr, 118.9 tok/s sustained agg over 60 min). Scored 26/26 (100.0% precision!) on every non-truncated STEM (15/15) and Hard Code (11/11) task — all 7 STEM and 9 Hard Code misses were pure 16K <think> truncations, immediately rescued (+15.5 pts to 81.6%) by adding --thinking-budget 12288.",
+        dx: -10,
+        dy: 18
+      },
+      {
+        id: "dsv41-1017-iq2xxs-2x-tb10k-lora04",
+        name: "DeepSeek-V4.1-Flash-1017 IQ2_XXS + DSpark K=5 (llama.cpp layer, tb=10K, LoRA 0.4)",
+        short: "DS-V4.1 IQ2_XXS (tb=10K, LoRA)",
+        kind: "dsv4",
         tph: 11.8,
         solo: 29.9,
         tps: 10.8,
@@ -161,7 +237,7 @@
         code: 75.0,
         ctf: 66.7,
         cfg: "2× GB10 llama.cpp RPC (200GbE RoCEv2 RDMA, layer 50/50) · GSQ-RCO IQ2_XXS + DSpark K=5 + Heretic LoRA:0.4 (3.9 MiB) · q8_0 512K unified KV (256K/slot × 8, 39 GiB RAM free) · --reasoning-budget 10240 · effort=low · temp=0.6",
-        note: "All-time single-pass local GB10 record (70.0% macro, +5.4 pts over stock IQ2_XXS, +2.3 pts over 1× GB10 Flash-Next α=0.5, +11.2% faster). Hard Code jumped +20.0 pts to 75.0% (15/20 — beating unquantized hosted OpenRouter's 60.0% by +15 pts!) by rescuing 6 AtCoder/LeetCode Hard truncations. STEM climbed +4.6 pts to 68.2% (0 truncations) while running uncensored via the 3.9 MiB rank-1 Heretic LoRA at orthogonal scale 0.4 (46.2 tok/s c=8 agg, +8.5% over f16 KV).",
+        note: "Previous local record (70.0% macro, 75.0% Hard Code, 68.2% STEM) using 128.8 GiB 2-bit GGUF + 3.9 MiB Heretic LoRA:0.4 with 39 GiB host RAM still free. Rebuilding llama.cpp with -DGGML_CUDA_NCCL=ON + symmetric RPC0,RPC1 -sm tensor later lifted IQ2_XXS to 42.2 tok/s solo (+41%), 412.9 tok/s 15K prefill (2.03×), and 50.5 tok/s c=8 agg (though --lora-scaled is unsupported under -sm tensor). Superseded on both accuracy (+13.2 pts) and speed (5.1×) by TensorFold Zig TP=2 EXL3 2.9 bpw.",
         dx: 8,
         dy: -14
       },
@@ -298,11 +374,11 @@
       refRuns: REF_1X_FRONTIER,
       defaultShowRef: true,
       refBadge: "1× GB10 Reference (Single-Pass /v1)",
-      defaultSelectedId: "dsv41-1017-iq2xxs-2x-tb10k-lora04",
+      defaultSelectedId: "dsv41-1017-exl3-29bpw-2x-tf-tb24k-32k",
       xMeta: {
-        tph:  { label: "End-to-End Suite Throughput (Tasks / Hour) →", min: 0, max: 60, ticks: [10, 20, 30, 40, 50] },
-        solo: { label: "Solo <think> Decode Speed (tok/s) →", min: 20, max: 80, ticks: [30, 45, 60, 75] },
-        tps:  { label: "4-Stream <think> Median Decode (tok/s) →", min: 5, max: 40, ticks: [10, 20, 30] }
+        tph:  { label: "End-to-End Suite Throughput (Tasks / Hour) →", min: 0, max: 75, ticks: [15, 30, 45, 60] },
+        solo: { label: "Solo <think> Decode Speed (tok/s) →", min: 20, max: 100, ticks: [30, 50, 70, 90] },
+        tps:  { label: "4-Stream <think> Median Decode (tok/s) →", min: 5, max: 45, ticks: [10, 20, 30, 40] }
       }
     });
   </script>
