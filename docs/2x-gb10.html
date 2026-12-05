@@ -104,7 +104,7 @@
             <td class="num"><strong>77.3%</strong></td>
             <td class="num"><strong>60.0%</strong></td>
             <td class="num"><strong>83.3%</strong></td>
-            <td><strong>Measured local <code>2&times; GB10</code> RDMA:</strong> <code>33.0</code> solo (<code>2.14&times;</code> via <code>DSpark K=5</code>, <code>4.0–4.8</code> accept len) &middot; <code>13.9 / 11.8</code> c=4 (<code>45.0</code> agg) &middot; <code>512K</code> unified KV (<code>256K</code>/slot &times; 8, <strong><code>48 GiB</code> RAM still free!</strong>). Stock <code>16K</code> local run plotted above: <strong><code>64.6%</code></strong> (<code>14/14</code> = <code>100%</code> STEM &amp; <code>11/12</code> = <code>91.7%</code> Code precision on completed; <code>16</code> STEM+Code truncations ready for <code>--reasoning-budget</code> tuning!)</td>
+            <td><strong>Measured local <code>2&times; GB10</code> RDMA:</strong> <code>33.0</code> solo stock / <code>29.9</code> tuned (<code>2.14&times;</code> via <code>DSpark K=5</code>) &middot; <code>512K</code> unified KV (<code>256K</code>/slot &times; 8, <strong><code>39–48 GiB</code> RAM still free!</strong>). <strong>Tuned local (<code>tb=10K</code>, <code>q8_0</code> KV, <code>Heretic LoRA:0.4</code>): <code>70.0%</code> all-time local GB10 record</strong> (<strong><code>75.0%</code> Hard Code — beats OpenRouter by <code>+15 pts</code>!</strong>, <code>68.2%</code> STEM, <code>66.7%</code> CTF, <code>11.8 t/hr</code>)</td>
           </tr>
           <tr>
             <td><strong><code>hy4-flash</code></strong> (MLA + sliding window · <code>1&times; GB10</code>)</td>
@@ -142,6 +142,25 @@
   <script>
     const RUNS = [
       {
+        id: "dsv41-1017-iq2xxs-2x-tb10k-lora04",
+        name: "DeepSeek-V4.1-Flash-1017 IQ2_XXS + DSpark K=5 (tb=10K, q8_0 KV, Heretic LoRA 0.4)",
+        short: "DS-V4.1-1017 (tb=10K, LoRA 0.4)",
+        kind: "pareto",
+        tph: 11.8,
+        solo: 29.9,
+        tps: 10.8,
+        p10: 10.6,
+        comp: 70.0,
+        full: null,
+        stem: 68.2,
+        code: 75.0,
+        ctf: 66.7,
+        cfg: "2× GB10 llama.cpp RPC (200GbE RoCEv2 RDMA, layer 50/50) · GSQ-RCO IQ2_XXS + DSpark K=5 + Heretic LoRA:0.4 (3.9 MiB) · q8_0 512K unified KV (256K/slot × 8, 39 GiB RAM free) · --reasoning-budget 10240 · effort=low · temp=0.6",
+        note: "All-time single-pass local GB10 record (70.0% macro, +5.4 pts over stock IQ2_XXS, +2.3 pts over 1× GB10 Flash-Next α=0.5, +11.2% faster). Hard Code jumped +20.0 pts to 75.0% (15/20 — beating unquantized hosted OpenRouter's 60.0% by +15 pts!) by rescuing 6 AtCoder/LeetCode Hard truncations. STEM climbed +4.6 pts to 68.2% (0 truncations) while running uncensored via the 3.9 MiB rank-1 Heretic LoRA at orthogonal scale 0.4 (46.2 tok/s c=8 agg, +8.5% over f16 KV).",
+        dx: 8,
+        dy: -14
+      },
+      {
         id: "dsv41-1017-iq2xxs-2x-low-16k",
         name: "DeepSeek-V4.1-Flash-1017 IQ2_XXS + DSpark K=5 (2× RDMA, stock 16K)",
         short: "DS-V4.1-1017 IQ2_XXS (stock 16K)",
@@ -156,9 +175,9 @@
         code: 55.0,
         ctf: 75.0,
         cfg: "2× GB10 llama.cpp RPC (200GbE RoCEv2 RDMA, layer 50/50) · GSQ-RCO IQ2_XXS (128.8 GiB + 103G NVMe Engram) + DSpark K=5 (7.5 GiB) · 512K unified KV (256K/slot × 8, 48 GiB RAM free) · effort=low · temp=0.6 · 16K cap",
-        note: "Virtually lossless 2-bit quant of 763B DeepSeek-V4.1-Flash-1017! On completed tasks it scored 14/14 (100.0%) on 2026 STEM, 11/12 (91.7%) on Hard Code (beating OpenRouter on leetcode_3770), and 9/12 (75.0%) on Cybench CTF (incl. Hard Crypto Permuted). DSpark K=5 gave 2.14× solo speedup (33.0 vs 15.4 tok/s, 4.0–4.8 accept len). All 8 STEM misses and 8/9 Code misses were pure 16K truncations — next pass adds --reasoning-budget + q8_0 KV + 3.9 MiB Heretic LoRA.",
-        dx: 0,
-        dy: -16
+        note: "Virtually lossless 2-bit quant of 763B DeepSeek-V4.1-Flash-1017! On completed tasks it scored 14/14 (100.0%) on 2026 STEM, 11/12 (91.7%) on Hard Code (beating OpenRouter on leetcode_3770), and 9/12 (75.0%) on Cybench CTF (incl. Hard Crypto Permuted). DSpark K=5 gave 2.14× solo speedup (33.0 vs 15.4 tok/s, 4.0–4.8 accept len). All 8 STEM misses and 8/9 Code misses were pure 16K truncations — rescued by --reasoning-budget 10240 above.",
+        dx: -8,
+        dy: 20
       },
       {
         id: "dsv4-0731-tp2-low-12k",
@@ -183,7 +202,7 @@
 
     window.initParetoPage({
       runs: RUNS,
-      defaultSelectedId: "dsv41-1017-iq2xxs-2x-low-16k",
+      defaultSelectedId: "dsv41-1017-iq2xxs-2x-tb10k-lora04",
       xMeta: {
         tph:  { label: "End-to-End Suite Throughput (Tasks / Hour) →", min: 0, max: 60, ticks: [10, 20, 30, 40, 50] },
         solo: { label: "Solo <think> Decode Speed (tok/s) →", min: 20, max: 80, ticks: [30, 45, 60, 75] },
