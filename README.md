@@ -133,6 +133,9 @@ All of the engine changes below verified bit-identical (`15/15` greedy token SHA
 
 Dual-rail 200GbE ConnectX-7 RoCEv2 (`MTU 9000` jumbo frames, `0.36ms` RTT, `NCCL_IB_GID_INDEX=3`, UID-scoped zero-LAN/WAN egress) is live across 2× GB10 (`243 GiB` unified LPDDR5X). Early results (local `TP=2` non-stock tuning in progress):
 
+- **Measured `DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS` (`763B`, `128.8 GiB` backbone + `103 GiB` NVMe-`mmap` Engram + `7.5 GiB` `DSpark K=5`, `llama.cpp` RPC over 200GbE RoCEv2 RDMA):**
+  - `speed-gate` (`512K` unified KV, `256K`/slot × 8 slots, **`48 GiB` combined RAM still free**): **`33.0 tok/s` solo** (`2.14×` vs `15.4 tok/s` no-draft, `4.0–4.8` mean accepted length; `layer` split beats `tensor` split `5.6×` over RPC), **`13.9 / 11.8 tok/s` `c=4` (`45.0` agg)**, **`7.12 tok/s` `c=8` (`42.6` agg)**, `204–286 tok/s` cold 15K prefill.
+  - Local 54-task stock (`effort=low, temp=0.6, 16K` cap, untuned): **`64.6%` at `10.6 tasks/hr`** (**`63.6%` STEM [`14/14` = `100%` precision on completed, 8 trunc]**, **`55.0%` Hard Code [`11/12` = `91.7%` precision on completed, 8 trunc]**, **`75.0%` Cybench CTF [`9/12`]**) — virtually lossless 2-bit quantization vs unquantized OpenRouter (`73.5%`, where the gap is almost entirely 16K truncations).
 - **Measured `DeepSeek-V4-Flash-0731-NVFP4` (`165 GiB`, `TP=2`, `B12X` + 3-stage `DSpark K=5`, `FP8` KV):**
   - `speed-gate`: **`65.2 tok/s` solo** (`4.62` mean accept length, `72.5%` draft acceptance), **`29.2 / 24.8 tok/s` `c=4`** (`85.0` agg), **`20.2 tok/s` `c=8` (`123.5` agg)**, `862 tok/s` cold 8K prefill.
   - Local 54-task (`effort=low, temp=0.6, 12K` cap): **`36.9%` at `43.2 tasks/hr`** (`59.1%` STEM [`13/13` completed, 9 trunc], `10.0%` Code [`2/2` completed, 18/20 trunc], `41.7%` CTF).

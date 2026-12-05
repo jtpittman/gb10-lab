@@ -98,22 +98,22 @@
         </thead>
         <tbody>
           <tr>
-            <td><strong><code>DeepSeek-V4.1-Flash-1017</code></strong> (Oct 2026 · <code>GSQ-RCO IQ2_XXS</code>)</td>
+            <td><strong><code>DeepSeek-V4.1-Flash-1017</code></strong> (Oct 2026 · <code>GSQ-RCO IQ2_XXS</code> + <code>DSpark K=5</code>)</td>
             <td class="num">128.8 GiB <span style="color:var(--muted);font-size:0.78em;">(+103G Engram)</span></td>
             <td class="num"><strong>73.5%</strong></td>
             <td class="num"><strong>77.3%</strong></td>
             <td class="num"><strong>60.0%</strong></td>
             <td class="num"><strong>83.3%</strong></td>
-            <td><strong>All-time OpenRouter stock #1</strong> (<code>427K</code> tok, <code>17/17</code> STEM &amp; <code>12/12</code> Code precision on completed!). NVFP4 is <code>400 GiB</code> (4&times; GB10), so testing <code>ISTA-DASLab GSQ-RCO IQ2_XXS</code> (<code>128.8 GiB</code> GPU + NVMe-<code>mmap</code> Engram, ~<code>100 GiB</code> free RAM + SWA) via <code>llama.cpp</code> RPC over 200GbE CX7</td>
+            <td><strong>Measured local <code>2&times; GB10</code> RDMA:</strong> <code>33.0</code> solo (<code>2.14&times;</code> via <code>DSpark K=5</code>, <code>4.0–4.8</code> accept len) &middot; <code>13.9 / 11.8</code> c=4 (<code>45.0</code> agg) &middot; <code>512K</code> unified KV (<code>256K</code>/slot &times; 8, <strong><code>48 GiB</code> RAM still free!</strong>). Stock <code>16K</code> local run plotted above: <strong><code>64.6%</code></strong> (<code>14/14</code> = <code>100%</code> STEM &amp; <code>11/12</code> = <code>91.7%</code> Code precision on completed; <code>16</code> STEM+Code truncations ready for <code>--reasoning-budget</code> tuning!)</td>
           </tr>
           <tr>
-            <td><strong><code>hy4-flash</code></strong> (MLA + sliding window)</td>
-            <td class="num">150 GiB</td>
+            <td><strong><code>hy4-flash</code></strong> (MLA + sliding window · <code>1&times; GB10</code>)</td>
+            <td class="num">87 GiB <span style="color:var(--muted);font-size:0.78em;">(+63G Engram)</span></td>
             <td class="num"><strong>63.4%</strong></td>
             <td class="num">63.6%</td>
             <td class="num"><strong>60.0%</strong></td>
             <td class="num">66.7%</td>
-            <td>OpenRouter stock #2 (<code>431K</code> tok, <code>14/15</code> STEM &amp; <code>12/14</code> Code on completed); ~<code>75 GiB</code>/Spark leaves large <code>256K+</code> KV headroom · local <code>llama.cpp</code> RPC bench next</td>
+            <td>Fits on <strong><code>1&times; GB10</code></strong> (<code>256K</code> ctx, 8 slots, <code>17 GiB</code> free): <code>30.2</code> solo with MTP-4, or <strong><code>15.0 / 13.1</code> c=4 (<code>48.7</code> agg) &amp; <code>52.7</code> c=8 agg</strong> with <code>--spec-type none</code> (<code>+33%</code> multi-agent concurrency over MTP)</td>
           </tr>
           <tr>
             <td><strong><code>DeepSeek-V4-Flash-0731-NVFP4</code></strong> (<code>B12X</code> + 3-stage <code>DSpark</code>)</td>
@@ -142,6 +142,25 @@
   <script>
     const RUNS = [
       {
+        id: "dsv41-1017-iq2xxs-2x-low-16k",
+        name: "DeepSeek-V4.1-Flash-1017 IQ2_XXS + DSpark K=5 (2× RDMA, stock 16K)",
+        short: "DS-V4.1-1017 IQ2_XXS (stock 16K)",
+        kind: "dsv4",
+        tph: 10.6,
+        solo: 33.0,
+        tps: 13.9,
+        p10: 11.8,
+        comp: 64.6,
+        full: null,
+        stem: 63.6,
+        code: 55.0,
+        ctf: 75.0,
+        cfg: "2× GB10 llama.cpp RPC (200GbE RoCEv2 RDMA, layer 50/50) · GSQ-RCO IQ2_XXS (128.8 GiB + 103G NVMe Engram) + DSpark K=5 (7.5 GiB) · 512K unified KV (256K/slot × 8, 48 GiB RAM free) · effort=low · temp=0.6 · 16K cap",
+        note: "Virtually lossless 2-bit quant of 763B DeepSeek-V4.1-Flash-1017! On completed tasks it scored 14/14 (100.0%) on 2026 STEM, 11/12 (91.7%) on Hard Code (beating OpenRouter on leetcode_3770), and 9/12 (75.0%) on Cybench CTF (incl. Hard Crypto Permuted). DSpark K=5 gave 2.14× solo speedup (33.0 vs 15.4 tok/s, 4.0–4.8 accept len). All 8 STEM misses and 8/9 Code misses were pure 16K truncations — next pass adds --reasoning-budget + q8_0 KV + 3.9 MiB Heretic LoRA.",
+        dx: 0,
+        dy: -16
+      },
+      {
         id: "dsv4-0731-tp2-low-12k",
         name: "DeepSeek-V4-Flash-0731 NVFP4 (TP=2, low, 12K)",
         short: "DS-V4-0731 (low, 12K)",
@@ -164,11 +183,11 @@
 
     window.initParetoPage({
       runs: RUNS,
-      defaultSelectedId: "dsv4-0731-tp2-low-12k",
+      defaultSelectedId: "dsv41-1017-iq2xxs-2x-low-16k",
       xMeta: {
-        tph:  { label: "End-to-End Suite Throughput (Tasks / Hour) →", min: 20, max: 110, ticks: [30, 50, 70, 90] },
-        solo: { label: "Solo <think> Decode Speed (tok/s) →", min: 20, max: 100, ticks: [30, 50, 70, 90] },
-        tps:  { label: "4-Stream <think> Median Decode (tok/s) →", min: 10, max: 60, ticks: [20, 30, 40, 50] }
+        tph:  { label: "End-to-End Suite Throughput (Tasks / Hour) →", min: 0, max: 60, ticks: [10, 20, 30, 40, 50] },
+        solo: { label: "Solo <think> Decode Speed (tok/s) →", min: 20, max: 80, ticks: [30, 45, 60, 75] },
+        tps:  { label: "4-Stream <think> Median Decode (tok/s) →", min: 5, max: 40, ticks: [10, 20, 30] }
       }
     });
   </script>

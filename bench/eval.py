@@ -1193,6 +1193,7 @@ def run_speed_gate(
     baseline_report: dict[str, Any] | None = None,
     tag: str = "speed-gate",
     api_key: str = "local",
+    reasoning_effort: str = "medium",
 ) -> dict[str, Any]:
     """~2-minute lossless speed & exact `token_sha256` verification gate (15 greedy prompts)."""
     det_client = api_client.OpenAIClient(base_url=base_url, api_key=api_key, model=model)
@@ -1275,7 +1276,7 @@ def run_speed_gate(
                     max_tokens=max_toks,
                     temperature=0.0,
                     enable_thinking=True,
-                    reasoning_effort="medium",
+                    reasoning_effort=reasoning_effort,
                     api_key=api_key,
                 )
                 for p in prompts
@@ -1417,6 +1418,7 @@ def main(argv: list[str] | None = None) -> int:
     p_spd.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
     p_spd.add_argument("--api-key", default=os.environ.get("OPENAI_API_KEY", "local"))
     p_spd.add_argument("--model", default=None)
+    p_spd.add_argument("--reasoning-effort", default="medium", help="Reasoning effort for c4/c8 think prompts (empty string omits)")
     p_spd.add_argument("--baseline", type=pathlib.Path, default=None, help="Baseline speed-gate JSON for greedy token_sha256 comparison")
     p_spd.add_argument("--out", type=pathlib.Path, required=True)
 
@@ -1462,6 +1464,7 @@ def main(argv: list[str] | None = None) -> int:
             baseline_report=base_rep,
             tag=args.tag,
             api_key=args.api_key,
+            reasoning_effort=args.reasoning_effort,
         )
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(rep, indent=2), encoding="utf-8")

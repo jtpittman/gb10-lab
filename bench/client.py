@@ -158,6 +158,8 @@ class OpenAIClient:
             if self.custom_logit_processor and self.thinking_budget > 0:
                 body["custom_logit_processor"] = self.custom_logit_processor
                 body["custom_params"] = {"thinking_budget": int(self.thinking_budget)}
+            elif self.thinking_budget > 0:
+                body["thinking_token_budget"] = int(self.thinking_budget)
 
         payload_bytes = json.dumps(body).encode("utf-8")
         with self._sem:
