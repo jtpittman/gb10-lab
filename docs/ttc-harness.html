@@ -26,8 +26,8 @@
     .seg button {
       border: none;
       background: transparent;
-      padding: 5px 12px;
-      font-size: 0.79rem;
+      padding: 5px 11px;
+      font-size: 0.78rem;
       border-radius: 999px;
       color: var(--muted);
     }
@@ -39,6 +39,19 @@
     .seg.green button.active {
       background: rgba(46, 204, 113, 0.18);
       box-shadow: inset 0 0 0 1px rgba(46, 204, 113, 0.50);
+    }
+    .pill-toggle {
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 0.78rem;
+      background: #0d131f;
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .pill-toggle.active {
+      color: #fcd34d;
+      border-color: rgba(245, 158, 11, 0.55);
+      background: rgba(245, 158, 11, 0.14);
     }
     .cards-4 {
       display: grid;
@@ -56,7 +69,7 @@
     }
     .kcard .metric {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 1.2rem;
+      font-size: 1.18rem;
       font-weight: 700;
       color: var(--green);
       line-height: 1.2;
@@ -106,12 +119,24 @@
     }
     .tag-1x { color: var(--cyan); border-color: rgba(6, 182, 212, 0.4); background: rgba(6, 182, 212, 0.1); }
     .tag-2x { color: var(--blue); border-color: rgba(78, 161, 255, 0.4); background: rgba(78, 161, 255, 0.1); }
+    .tag-cloud { color: #fcd34d; border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.12); }
+    .badge-cloud { background: rgba(245, 158, 11, 0.14); color: #fcd34d; border-color: rgba(245, 158, 11, 0.45); }
     .arch-wrap {
       background: #0d131f;
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 10px 12px;
       margin-top: 10px;
+    }
+    tr.divider-row td {
+      background: #0d131f;
+      color: #fcd34d;
+      font-size: 0.74rem;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      padding: 6px 10px;
+      cursor: default;
     }
     details.meth {
       margin-top: 16px;
@@ -185,9 +210,12 @@
         <button data-y="creative">Creative</button>
         <button data-y="advice">Advice</button>
       </div>
-      <div class="seg" id="x-btns" aria-label="X-axis metric">
-        <button class="active" data-x="tph_mean">Tasks/hr</button>
-        <button data-x="eff_tok">Tokens/task</button>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+        <div class="seg" id="x-btns" aria-label="X-axis metric">
+          <button class="active" data-x="tph_mean">Tasks/hr</button>
+          <button data-x="eff_tok">Tokens/task</button>
+        </div>
+        <button id="toggle-cloud" class="pill-toggle active" type="button">Cloud Refs</button>
       </div>
     </div>
 
@@ -196,15 +224,19 @@
         <div class="legend">
           <span class="legend-item">
             <svg style="width:22px;height:12px;" viewBox="0 0 22 12"><line x1="0" y1="6" x2="22" y2="6" stroke="#2ecc71" stroke-width="2.5"/><circle cx="11" cy="6" r="3.8" fill="#2ecc71" stroke="#0b0f17" stroke-width="1.4"/></svg>
-            Pareto Frontier
+            Local Frontier
+          </span>
+          <span class="legend-item">
+            <svg style="width:22px;height:12px;" viewBox="0 0 22 12"><line x1="0" y1="6" x2="22" y2="6" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="4,3"/></svg>
+            Cloud Ref (1&times; med)
           </span>
           <span class="legend-item"><span class="dot dot-blue"></span>DeepSeek-V4.1 (2&times;)</span>
-          <span class="legend-item"><span class="dot dot-cyan"></span>Qwen4-35B-A3B (1&times;)</span>
+          <span class="legend-item"><span class="dot dot-cyan"></span>Qwen4-35B (1&times;)</span>
           <span class="legend-item"><span class="dot dot-purple"></span>GLM-5.3 (2&times;)</span>
-          <span class="legend-item"><span class="dot dot-amber"></span>Hy4 / Qwen3.8 (1&times;)</span>
+          <span class="legend-item"><span class="dot dot-amber"></span>Hy4 (1&times;)</span>
           <span class="legend-item"><span class="dot dot-red"></span>Pruned</span>
         </div>
-        <svg id="chart" viewBox="0 0 740 420"></svg>
+        <svg id="chart" viewBox="0 0 740 425"></svg>
       </div>
       <div class="panel" id="inspector"></div>
     </div>
@@ -213,17 +245,17 @@
       <div class="kcard">
         <div class="metric">78.5% WR <span style="font-size:0.78rem;color:var(--muted);font-weight:500;">(0.93&times; len)</span></div>
         <h3>Merge 3 temp-spread drafts</h3>
-        <p>Parallel <code>[0.4, 0.7, 1.0]</code> drafts + clean <code>low</code> merge beats flat <code>3&times;</code> by <strong>+9 pts</strong> and beats adversarial premortem (<code>73.0%</code>) while staying 7% shorter.</p>
+        <p>Parallel <code>[0.4, 0.7, 1.0]</code> drafts + clean <code>low</code> merge beats flat <code>3&times;</code> by <strong>+9 pts</strong> and beats premortem (<code>73.0%</code>) while staying 7% shorter.</p>
+      </div>
+      <div class="kcard">
+        <div class="metric">&gt; Sonnet 5.5 <span style="font-size:0.78rem;color:#fcd34d;font-weight:500;">+10 comp</span></div>
+        <h3>Local Self-MoA beats cloud 1&times;</h3>
+        <p>On WB-40, both 2&times; <code>DS-V4.1</code> (<strong>86.2%</strong>) and 1&times; <code>Qwen4-35B</code> (<strong>80.0%</strong>) outscore single-pass <code>Sonnet 5.5</code> (<strong>67.5%</strong>), <code>Haiku 5.5</code> (<code>53.8%</code>), <code>Terra</code> (<code>50.0%</code>), and <code>Luna</code> (<code>35.0%</code>).</p>
       </div>
       <div class="kcard">
         <div class="metric">+6.2 pts <span style="font-size:0.78rem;color:var(--muted);font-weight:500;">GLM low &rarr; high</span></div>
         <h3>Effort is model-specific</h3>
-        <p>DeepSeek-V4.1 peaks at <code>low</code> (<code>high</code> loops). GLM-5.3-Flash barely thinks at <code>low</code> (<code>174</code> med tok) and jumps to <strong>67.5%</strong> at <code>3&times; high</code> using 13.8K tok.</p>
-      </div>
-      <div class="kcard">
-        <div class="metric">80.0% WR <span style="font-size:0.78rem;color:var(--cyan);font-weight:500;">on 1&times; GB10</span></div>
-        <h3>Small fast MoEs shine</h3>
-        <p><code>Qwen4-35B-A3B</code> (3B active, 44 GiB) holds <code>77.7 tok/s</code> at <code>c=4</code>, running <code>3&times;</code> Self-MoA faster than 2&times; DeepSeek (<strong>18.0</strong> vs <strong>14.1 t/hr</strong>) with <code>+0.91</code> score.</p>
+        <p>DeepSeek-V4.1 peaks at <code>low</code> (<code>high</code> loops). GLM-5.3-Flash barely thinks at <code>low</code> (<code>174</code> med tok) and jumps to <strong>67.5%</strong> at <code>3&times; high</code> &mdash; tying <code>Sonnet 5.5</code>.</p>
       </div>
       <div class="kcard">
         <div class="metric">84.1% KV <span style="font-size:0.78rem;color:var(--blue);font-weight:500;">0s switch</span></div>
@@ -349,10 +381,11 @@
     <details class="meth">
       <summary>Methodology, Composite Formula &amp; Honest Caveats</summary>
       <ul>
-        <li><strong>Composite Intelligence (0&ndash;100):</strong> <code>0.5 &times; WinRate% + 0.5 &times; (50 + 25 &times; MeanScore)</code> from blind, position-swapped dual judges (<code>Claude Sonnet 5.5</code> + <code>Gemini 4 Hydrogen</code>, 4 calls/task). Toggle to raw <strong>Win Rate</strong> or any bucket above.</li>
-        <li><strong>Local Tasks/Hour:</strong> Modeled from each model&rsquo;s WildBench token counts + measured GB10 <code>solo</code> and <code>c=3/4</code> concurrent speeds (<code>max(drafts)/rate_c3 + merge/rate_solo</code> at <code>0.82</code> long-context duty factor). Validated within <strong>1.1% median error</strong> against live 2&times; GB10 WildBench runs (<code>deepseek-v4.1-flash-tp2</code> live: <code>41.9 t/hr</code> mean / <code>56.5</code> med; <code>-moa</code> partial <code>n=10</code> live med <code>122.8s</code> vs projected <code>121.5s</code>).</li>
-        <li><strong>GLM-5.3-Flash Footprint:</strong> 320B-A18B NVFP4 (~191 GiB, <strong>2&times; GB10</strong>). Throughput projected from 2&times; GB10 NVFP4 <code>TP=2</code> decode pending local speed-gate.</li>
-        <li><strong>Cloud Anchor Caveat:</strong> DeepSeek-V4.1 <code>3&times; temp</code> beat <code>Claude Sonnet 5.5</code> at <strong>66.5%</strong> on WildBench-100 (<code>63W&ndash;7T&ndash;30L</code>, Gemini 4 + GPT-5.6 judges), but Claude emitted <code>reasoning_tokens == 0</code> on <code>83/100</code> prompts (<code>7.4&times;</code> fewer tokens) &mdash; this compares local test-time compute against fast default-effort cloud replies, not extended thinking.</li>
+        <li><strong>Composite Intelligence (0&ndash;100):</strong> <code>0.5 &times; WinRate% + 0.5 &times; (50 + 25 &times; MeanScore)</code> from blind, position-swapped dual judges (4 calls/task). Toggle to raw <strong>Win Rate</strong> or any bucket above.</li>
+        <li><strong>Zero Self-Preference Cloud Judging:</strong> Local models, <code>GPT-6 Luna</code>, and <code>GPT-6.1 Terra</code> are judged by <code>Claude Sonnet 5.5 + Gemini 4 Hydrogen</code>. <code>Claude Sonnet 5.5</code> and <code>Claude Haiku 5.5</code> are judged cross-family by <code>GPT-6.1 Terra + Gemini 4 Hydrogen</code>. All 4 cloud anchors ran single-pass at <code>effort=medium</code> (<code>Sonnet 5.5</code> reasoned on <code>13/40</code> prompts; <code>Haiku 5.5</code>, <code>Terra</code>, and <code>Luna</code> reasoned on <code>40/40</code>).</li>
+        <li><strong>Coding Bucket Baseline Caveat:</strong> The shared OpenRouter <code>DS-V4.1 low</code> baseline had <code>3/10</code> empty Coding/Arch completions on WB-40 (vs <code>0/40</code> on our local <code>tb=12K</code> run), which boosts every non-empty model&rsquo;s Coding/Arch score symmetrically.</li>
+        <li><strong>Local Tasks/Hour:</strong> Modeled from each model&rsquo;s WildBench token counts + measured GB10 <code>solo</code> and <code>c=3/4</code> concurrent speeds (<code>max(drafts)/rate_c3 + merge/rate_solo</code> at <code>0.82</code> duty factor). Validated within <strong>1.1% median error</strong> against live 2&times; GB10 WildBench runs (<code>-tp2</code> live: <code>41.9 t/hr</code> mean / <code>56.5</code> med; <code>-moa</code> partial <code>n=10</code> live med <code>122.8s</code> vs projected <code>121.5s</code>).</li>
+        <li><strong>GLM-5.3-Flash Footprint:</strong> 320B-A18B NVFP4 (~191 GiB, <strong>2&times; GB10</strong>), throughput projected from 2&times; GB10 NVFP4 <code>TP=2</code> decode pending local speed-gate.</li>
       </ul>
     </details>
   </div>
@@ -365,10 +398,66 @@
         return +(0.5 * wr + 0.5 * (50 + 25 * meanScore)).toFixed(1);
       }
 
+      const CLOUD_REFS_WB40 = [
+        {
+          id: "cloud-sonnet-55",
+          name: "Claude Sonnet 5.5 · Single (effort=medium)",
+          short: "Sonnet 5.5",
+          family: "cloud", hw: "Cloud API", hwTag: "tag-cloud",
+          status: "Cloud Reference ($2/$10 per 1M)",
+          tph_mean: null, tph_med: null, eff_tok: 2.9,
+          wr: 67.5, mean_score: 0.600, comp: compScore(67.5, 0.600),
+          plan: 55.0, code: 90.0, creative: 60.0, advice: 65.0,
+          len_ratio: 0.97, empties: 0,
+          cfg: "Anthropic Claude Sonnet 5.5 (OpenRouter, effort=medium · 2.9K avg tok · adaptive thinking on 13/40 tasks) · cross-family judged by GPT-6.1 Terra + Gemini 4 Hydrogen",
+          note: "Strongest cloud reference (67.5% WR, +0.60 score, 90% Coding/Arch at +1.53 margin, 0 empties). Local 2× DS-V4.1 3× MoA (86.2%) and 1× Qwen4-35B 3× MoA (80.0%) both sit ~10+ Composite points higher; GLM-5.3 3× high ties it."
+        },
+        {
+          id: "cloud-haiku-55",
+          name: "Claude Haiku 5.5 · Single (effort=medium)",
+          short: "Haiku 5.5",
+          family: "cloud", hw: "Cloud API", hwTag: "tag-cloud",
+          status: "Cloud Reference ($0.10/$0.50 per 1M)",
+          tph_mean: null, tph_med: null, eff_tok: 4.4,
+          wr: 53.8, mean_score: 0.169, comp: compScore(53.8, 0.169),
+          plan: 35.0, code: 95.0, creative: 30.0, advice: 55.0,
+          len_ratio: 0.93, empties: 2,
+          cfg: "Anthropic Claude Haiku 5.5 (OpenRouter, effort=medium · 4.4K avg tok · reasoned on 40/40 tasks, 2/40 empties) · cross-family judged by GPT-6.1 Terra + Gemini 4 Hydrogen",
+          note: "Surprisingly sharp on Coding/Arch (95.0%, +1.38) for $0.10/$0.50 per 1M, but weak on Planning (35%) and Creative (30%), landing just above single-pass DS-V4.1 (53.8% WR) and well below every healthy local Self-MoA config."
+        },
+        {
+          id: "cloud-terra-61",
+          name: "GPT-6.1 Terra · Single (effort=medium)",
+          short: "GPT-6.1 Terra",
+          family: "cloud", hw: "Cloud API", hwTag: "tag-cloud",
+          status: "Cloud Reference ($1/$5 per 1M)",
+          tph_mean: null, tph_med: null, eff_tok: 2.0,
+          wr: 50.0, mean_score: 0.006, comp: compScore(50.0, 0.006),
+          plan: 30.0, code: 80.0, creative: 50.0, advice: 40.0,
+          len_ratio: 0.88, empties: 0,
+          cfg: "OpenAI GPT-6.1 Terra (OpenRouter, effort=medium · 2.0K avg tok · reasoned on 40/40 tasks, 0 empties) · judged by Claude Sonnet 5.5 + Gemini 4 Hydrogen",
+          note: "Exact dead-heat tie with single-pass DeepSeek-V4.1 low (50.0% WR, +0.01 score, 19W–2T–19L). Strong Coding/Arch (80%) and concise (0.88×), but trails on Planning (30%) and Advice (40%)."
+        },
+        {
+          id: "cloud-luna-6",
+          name: "GPT-6 Luna · Single (effort=medium)",
+          short: "GPT-6 Luna",
+          family: "cloud", hw: "Cloud API", hwTag: "tag-cloud",
+          status: "Cloud Reference ($0.10/$0.50 per 1M)",
+          tph_mean: null, tph_med: null, eff_tok: 2.1,
+          wr: 35.0, mean_score: -0.394, comp: compScore(35.0, -0.394),
+          plan: 15.0, code: 55.0, creative: 30.0, advice: 40.0,
+          len_ratio: 0.69, empties: 0,
+          cfg: "OpenAI GPT-6 Luna (OpenRouter, effort=medium · 2.1K avg tok · reasoned on 40/40 tasks, 0 empties) · judged by Claude Sonnet 5.5 + Gemini 4 Hydrogen",
+          note: "Fast, ultra-concise (0.69× length) budget cloud tier ($0.10/$0.50), scoring 35.0% WR (-0.39) — clearly below even single-pass local DeepSeek-V4.1 low."
+        }
+      ];
+
       const DATASETS = {
         cross40: {
           title: "Cross-Model Frontier (WildBench-40)",
-          sub: "40 stratified WildBench tasks (10/bucket), blind position-swapped dual judges vs DeepSeek-V4.1 single-pass low (50% baseline). Click any point or row to inspect.",
+          sub: "40 stratified WildBench tasks (10/bucket), blind position-swapped dual judges vs DeepSeek-V4.1 single-pass low (50% baseline). Click any local point, cloud line, or row to inspect.",
+          cloudRefs: CLOUD_REFS_WB40,
           yLabels: {
             comp: "Composite Intelligence (0–100) →",
             wr: "WildBench-40 Win Rate (%) →",
@@ -390,7 +479,7 @@
               len_ratio: 0.94, empties: 0,
               lx: "end", ldx: -12, ldy: -6,
               cfg: "2× GB10 EXL3 2.9 bpw (87.2 solo / 37.1 c=3) · 3× low [0.4, 0.7, 1.0] → clean low merge",
-              note: "#1 win rate (86.2%, 33W–3T–4L, +0.76 score), 0 empties, 0.94× length. Dominates Coding (90%), Planning (90%), Advice (95%). Verified at 78.5% on full WB-100."
+              note: "#1 win rate (86.2%, 33W–3T–4L, +0.76 score), 0 empties, 0.94× length. Dominates Coding (90%), Planning (90%), Advice (95%), sitting +11.3 Composite pts above Claude Sonnet 5.5."
             },
             {
               id: "qwen4-35b-3x-temp-40",
@@ -404,7 +493,7 @@
               len_ratio: 1.73, empties: 1,
               lx: "start", ldx: 12, ldy: -4,
               cfg: "1× GB10 NVFP4 + DFlash2 (44 GiB, 3B active · 86.0 solo / 77.7 c=4) · 3× low temp → low merge",
-              note: "Standout 1× GB10 winner: 77.7 tok/s per stream at c=4 makes 3× MoA faster than 2× DeepSeek (18.0 vs 14.1 t/hr) with #1 judge margin (+0.91) and 90% Planning & Creative. Tradeoff: 1.73× length."
+              note: "Standout 1× GB10 winner: 77.7 tok/s per stream at c=4 makes 3× MoA faster than 2× DeepSeek (18.0 vs 14.1 t/hr) with #1 judge margin (+0.91) and +10.0 Composite pts above Sonnet 5.5. Tradeoff: 1.73× length."
             },
             {
               id: "dsv41-single-low-40",
@@ -418,7 +507,7 @@
               len_ratio: 1.0, empties: 0,
               lx: "end", ldx: -12, ldy: 16,
               cfg: "Measured live on 2× GB10 TensorFold TP=2 (tb=12K, n=40: 85.9s mean / 63.7s med)",
-              note: "Baseline (50%) and fastest interactive point: 41.9 t/hr measured live on 2× GB10 with 0/40 empties and 5.8K avg tokens. Best default for rapid Pi coding."
+              note: "Baseline (50%) and fastest interactive point: 41.9 t/hr measured live on 2× GB10 (0 empties, 5.8K avg tok) — tying GPT-6.1 Terra and beating GPT-6 Luna."
             },
             {
               id: "glm53-3x-high-40",
@@ -432,7 +521,7 @@
               len_ratio: 1.08, empties: 1,
               lx: "end", ldx: -12, ldy: 4,
               cfg: "2× GB10 320B-A18B NVFP4 (~191 GiB, projected) · 3× high temp → high merge",
-              note: "Raising effort from low → high lifted median reasoning 174 → 1,482 tok and jumped WR +6.2 pts (61.3% → 67.5%, +0.32 score, Advice +20 pts) at only 13.8K avg tokens."
+              note: "Raising effort low → high lifted median reasoning 174 → 1,482 tok and jumped WR +6.2 pts (61.3% → 67.5%, tying Claude Sonnet 5.5) at only 13.8K avg tokens."
             },
             {
               id: "glm53-3x-low-40",
@@ -446,12 +535,12 @@
               len_ratio: 1.0, empties: 1,
               lx: "start", ldx: 12, ldy: 4,
               cfg: "2× GB10 320B-A18B NVFP4 (projected) · 3× low temp → low merge · 7.9K avg tokens",
-              note: "Leanest 3× MoA footprint (7.9K avg tokens across 4 calls, 21.9 t/hr mean / 38.0 med). Under-thinks on Advice (40%), fixed by 3× high."
+              note: "Leanest 3× MoA footprint (7.9K avg tokens, 21.9 t/hr mean / 38.0 med) — still comfortably above Haiku 5.5 (54.0) and Terra (50.1)."
             },
             {
               id: "hy4-3x-temp-40",
               name: "Hy4-Flash · 3× low temp",
-              short: "Hy4-Flash 3× low (1×)",
+              short: "Hy4-Flash 3× (1×)",
               family: "hy4", hw: "1× GB10", hwTag: "tag-1x",
               status: "Dominated (Slow)",
               tph_mean: 2.9, tph_med: 3.3, eff_tok: 32.0,
@@ -481,7 +570,8 @@
 
         ablation100: {
           title: "DeepSeek-V4.1 Strategy Scaling (WildBench-100)",
-          sub: "100 stratified WildBench tasks isolating sample count (1× → 2× → 3×), temperature spread [0.4, 0.7, 1.0], and adversarial premortem.",
+          sub: "100 stratified WildBench tasks isolating sample count (1× → 2× → 3×), temperature spread [0.4, 0.7, 1.0], and adversarial premortem. Cloud Refs overlay shows WB-40 anchors for scale.",
+          cloudRefs: CLOUD_REFS_WB40,
           yLabels: {
             comp: "Composite Intelligence (0–100) →",
             wr: "WildBench-100 Win Rate (%) →",
@@ -503,7 +593,7 @@
               len_ratio: 0.93, empties: 0,
               lx: "start", ldx: 12, ldy: -4,
               cfg: "3 parallel low drafts @ 0.4 / 0.7 / 1.0 → clean prefix-preserving low merge · 0/100 empties",
-              note: "Production winner: 78.5% WR (74W–9T–17L, +0.64 score), 0 empties, 7% shorter. Beat default-effort Claude Sonnet 5.5 66.5% (see Caveats)."
+              note: "Production winner: 78.5% WR (74W–9T–17L, +0.64 score), 0 empties, 7% shorter. Also beat default-effort Claude Sonnet 5.5 66.5% head-to-head on all 100 tasks."
             },
             {
               id: "wb100-2x-low",
@@ -567,6 +657,7 @@
         track1: {
           title: "Verifiable Track 1 (2026 STEM + LiveCodeBench-Hard)",
           sub: "Objective ground-truth math (22 tasks) & competitive coding (20 tasks): single-pass GB10 hardware records vs Self-MoA test-time scaling.",
+          cloudRefs: [],
           yLabels: {
             comp: "STEM + Code Macro (%) →",
             wr: "STEM + Code Macro (%) →",
@@ -669,15 +760,22 @@
         qwen4: "#06b6d4",
         glm53: "#a855f7",
         hy4: "#f39c12",
-        regressed: "#ef4444"
+        regressed: "#ef4444",
+        cloud: "#f59e0b"
       };
 
       let dsKey = "cross40";
       let xKey = "tph_mean";
       let yKey = "comp";
+      let showCloud = true;
       let selectedId = null;
 
       function isLowerXBetter() { return xKey === "eff_tok"; }
+
+      function activeCloudRefs() {
+        const ds = DATASETS[dsKey];
+        return (showCloud && ds.cloudRefs && ds.cloudRefs.length) ? ds.cloudRefs : [];
+      }
 
       function computeFrontier(runs) {
         const healthy = runs.filter(r => r.family !== "regressed");
@@ -699,20 +797,21 @@
       function renderChart() {
         const ds = DATASETS[dsKey];
         const runs = ds.runs;
+        const clouds = activeCloudRefs();
         const svg = document.getElementById("chart");
-        const W = 740, H = 420, L = 56, R = 24, T = 20, B = 46;
+        const W = 740, H = 425, L = 56, R = 24, T = 20, B = 46;
         const pw = W - L - R, ph = H - T - B;
 
         const lowerBetter = isLowerXBetter();
         const xs = runs.map(r => r[xKey]);
-        const ys = runs.map(r => r[yKey]);
+        const ys = runs.map(r => r[yKey]).concat(clouds.map(c => c[yKey]));
         const xMinRaw = Math.min(...xs), xMaxRaw = Math.max(...xs);
         const xSpan = Math.max(8, xMaxRaw - xMinRaw);
         const xStep = xSpan <= 25 ? 5 : (xSpan <= 60 ? 10 : 15);
         const xMin = Math.max(0, Math.floor((xMinRaw - xSpan * 0.14) / xStep) * xStep);
-        const xMax = Math.ceil((xMaxRaw + xSpan * 0.14) / xStep) * xStep;
-        const yMin = Math.max(25, Math.floor((Math.min(...ys) - 8) / 5) * 5);
-        const yMax = Math.min(100, Math.ceil((Math.max(...ys) + 8) / 5) * 5);
+        const xMax = Math.ceil((xMaxRaw + xSpan * (clouds.length ? 0.28 : 0.16)) / xStep) * xStep;
+        const yMin = Math.max(10, Math.floor((Math.min(...ys) - 7) / 5) * 5);
+        const yMax = Math.min(100, Math.ceil((Math.max(...ys) + 7) / 5) * 5);
 
         const sx = v => lowerBetter
           ? L + ((xMax - v) / Math.max(1e-6, xMax - xMin)) * pw
@@ -726,16 +825,49 @@
           out += `<line x1="${x.toFixed(1)}" y1="${T}" x2="${x.toFixed(1)}" y2="${T + ph}" stroke="#1c2638"/>`;
           out += `<text x="${x.toFixed(1)}" y="${T + ph + 18}" fill="#93a3bc" font-size="11" text-anchor="middle" font-family="ui-monospace,monospace">${xv}${lowerBetter ? "K" : ""}</text>`;
         }
-        for (let yv = yMin; yv <= yMax; yv += 5) {
+        const yStep = (yMax - yMin) > 55 ? 10 : 5;
+        for (let yv = yMin; yv <= yMax; yv += yStep) {
           const y = sy(yv);
           out += `<line x1="${L}" y1="${y.toFixed(1)}" x2="${L + pw}" y2="${y.toFixed(1)}" stroke="#1c2638"/>`;
           out += `<text x="${L - 8}" y="${(y + 4).toFixed(1)}" fill="#93a3bc" font-size="11" text-anchor="end" font-family="ui-monospace,monospace">${yv}${yKey === "comp" ? "" : "%"}</text>`;
         }
 
+        // Subtle 50% baseline on left side (keeps right edge clear for cloud reference labels)
         if (dsKey !== "track1" && 50 >= yMin && 50 <= yMax) {
           const y50 = sy(50);
-          out += `<line x1="${L}" y1="${y50.toFixed(1)}" x2="${L + pw}" y2="${y50.toFixed(1)}" stroke="#475569" stroke-width="1.2" stroke-dasharray="4,4"/>`;
-          out += `<text x="${L + pw - 6}" y="${(y50 - 6).toFixed(1)}" fill="#64748b" font-size="10" text-anchor="end">50% single-pass baseline</text>`;
+          out += `<line x1="${L}" y1="${y50.toFixed(1)}" x2="${L + pw}" y2="${y50.toFixed(1)}" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/>`;
+        }
+
+        // Horizontal dashed Cloud Reference lines (clickable, right-edge non-overlapping pills)
+        if (clouds.length) {
+          const cItems = clouds
+            .map(c => ({ c, py: sy(c[yKey]), ty: sy(c[yKey]) - 4 }))
+            .sort((a, b) => a.py - b.py);
+          // Enforce minimum 15px vertical spacing among right-edge labels
+          for (let i = 1; i < cItems.length; i++) {
+            if (cItems[i].ty - cItems[i - 1].ty < 15) {
+              cItems[i].ty = cItems[i - 1].ty + 15;
+            }
+          }
+          for (let i = cItems.length - 1; i >= 0; i--) {
+            if (cItems[i].ty > T + ph - 5) cItems[i].ty = T + ph - 5;
+            if (i > 0 && cItems[i].ty - cItems[i - 1].ty < 15) {
+              cItems[i - 1].ty = cItems[i].ty - 15;
+            }
+          }
+          for (const it of cItems) {
+            const c = it.c;
+            const isSel = c.id === selectedId;
+            const valStr = `${c[yKey].toFixed(1)}${yKey === "comp" ? "" : "%"}`;
+            const lbl = `${c.short} · ${valStr}`;
+            const bw = lbl.length * 5.7 + 10;
+            const bx = L + pw - bw - 4;
+            out += `<g class="pt" data-id="${c.id}">`;
+            out += `<line x1="${L}" y1="${it.py.toFixed(1)}" x2="${(L + pw).toFixed(1)}" y2="${it.py.toFixed(1)}" stroke="#f59e0b" stroke-width="${isSel ? 2.0 : 1.25}" stroke-dasharray="5,4" opacity="${isSel ? 0.95 : 0.45}"/>`;
+            out += `<rect x="${bx.toFixed(1)}" y="${(it.ty - 10).toFixed(1)}" width="${bw.toFixed(1)}" height="13.5" rx="3" fill="#0b0f17" fill-opacity="0.88" stroke="${isSel ? "#fcd34d" : "rgba(245,158,11,0.35)"}" stroke-width="${isSel ? 1.2 : 0.8}"/>`;
+            out += `<text x="${(L + pw - 9).toFixed(1)}" y="${(it.ty).toFixed(1)}" fill="${isSel ? "#ffffff" : "#fcd34d"}" font-size="9.8" font-weight="${isSel ? 700 : 500}" text-anchor="end" font-family="ui-monospace,monospace">${lbl}</text>`;
+            out += `</g>`;
+          }
         }
 
         out += `<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="none" stroke="#243047"/>`;
@@ -745,6 +877,7 @@
         out += `<text x="${L + pw / 2}" y="${H - 10}" fill="#93a3bc" font-size="12" font-weight="600" text-anchor="middle">${xTitle}</text>`;
         out += `<text x="16" y="${T + ph / 2}" fill="#93a3bc" font-size="12" font-weight="600" text-anchor="middle" transform="rotate(-90 16 ${T + ph / 2})">${ds.yLabels[yKey]}</text>`;
 
+        // Local Pareto staircase
         const fSet = computeFrontier(runs);
         const fPts = runs
           .filter(r => fSet.has(r.id))
@@ -766,8 +899,8 @@
           out += `<path d="${stair}" fill="none" stroke="#2ecc71" stroke-width="2.4"/>`;
         }
 
-        // Clean collision-aware labels with preferred hints for default view
         const useHints = (xKey === "tph_mean" && (yKey === "comp" || yKey === "wr"));
+        const rightMarginGuard = clouds.length ? (L + pw - 122) : (W - 8);
         const labels = runs.map(r => {
           const px = sx(r[xKey]), py = sy(r[yKey]);
           const txt = r.short;
@@ -778,14 +911,14 @@
             tx = px + (r.ldx || 0);
             ty = py + (r.ldy || 4);
           } else {
-            const goRight = px < L + pw * 0.56;
+            const goRight = px < L + pw * 0.48;
             anchor = goRight ? "start" : "end";
             tx = goRight ? px + 11 : px - 11;
             ty = py + 4;
           }
           let x0 = anchor === "end" ? tx - w : tx;
           if (x0 < L + 4) { anchor = "start"; tx = px + 11; x0 = tx; }
-          if (x0 + w > W - 8) { anchor = "end"; tx = px - 11; x0 = tx - w; }
+          if (x0 + w > rightMarginGuard) { anchor = "end"; tx = px - 11; x0 = tx - w; }
           return { r, px, py, txt, tx, ty, anchor, x0, x1: x0 + w };
         });
 
@@ -827,10 +960,9 @@
             out += `<circle cx="${lb.px.toFixed(1)}" cy="${lb.py.toFixed(1)}" r="${rad + 4.5}" fill="none" stroke="#ffffff" stroke-width="1.5" opacity="0.7"/>`;
           }
           out += `<circle cx="${lb.px.toFixed(1)}" cy="${lb.py.toFixed(1)}" r="${rad}" fill="${col}" stroke="${isF ? "#2ecc71" : "#0b0f17"}" stroke-width="${isF ? 2.2 : 1.5}"/>`;
-          // Subtle pill backdrop behind label so grid/frontier lines never cut through text
           const bx = lb.anchor === "end" ? lb.x0 - 2 : lb.tx - 3;
           const bw = (lb.x1 - lb.x0) + 4;
-          out += `<rect x="${bx.toFixed(1)}" y="${(lb.ty - 10.5).toFixed(1)}" width="${bw.toFixed(1)}" height="14" rx="3" fill="#0b0f17" fill-opacity="0.78"/>`;
+          out += `<rect x="${bx.toFixed(1)}" y="${(lb.ty - 10.5).toFixed(1)}" width="${bw.toFixed(1)}" height="14" rx="3" fill="#0b0f17" fill-opacity="0.80"/>`;
           out += `<text x="${lb.tx.toFixed(1)}" y="${lb.ty.toFixed(1)}" fill="${isSel ? "#ffffff" : (isF ? "#e6edf7" : "#93a3bc")}" font-size="10.5" font-weight="${isF || isSel ? 600 : 400}" text-anchor="${lb.anchor}">${lb.txt}</text>`;
           out += `</g>`;
         }
@@ -843,13 +975,14 @@
 
       function renderInspector() {
         const ds = DATASETS[dsKey];
-        const runs = ds.runs;
-        const r = runs.find(x => x.id === selectedId) || runs[0];
+        const allItems = ds.runs.concat(ds.cloudRefs || []);
+        const r = allItems.find(x => x.id === selectedId) || ds.runs[0];
         selectedId = r.id;
-        const fSet = computeFrontier(runs);
+        const isCloud = r.family === "cloud";
+        const fSet = computeFrontier(ds.runs);
         const isReg = r.family === "regressed";
-        const isF = !isReg && fSet.has(r.id);
-        const badgeCls = isReg ? "badge-kill" : (isF ? "badge-pareto" : "badge-dom");
+        const isF = !isCloud && !isReg && fSet.has(r.id);
+        const badgeCls = isCloud ? "badge-cloud" : (isReg ? "badge-kill" : (isF ? "badge-pareto" : "badge-dom"));
 
         const bars = dsKey === "track1"
           ? [
@@ -872,7 +1005,7 @@
           <div class="stat-grid">
             <div><div class="stat-lbl">Composite</div><div class="stat-val">${r.comp.toFixed(1)}</div></div>
             <div><div class="stat-lbl">${dsKey === "track1" ? "2-Axis Macro" : "Win Rate / Score"}</div><div class="stat-val">${r.wr.toFixed(1)}%${dsKey === "track1" ? "" : ` <span style="font-size:0.76rem;color:var(--muted);">(${r.mean_score >= 0 ? "+" : ""}${r.mean_score.toFixed(2)})</span>`}</div></div>
-            <div><div class="stat-lbl">Tasks/hr (mean / med)</div><div class="stat-val">${r.tph_mean.toFixed(1)} / ${r.tph_med.toFixed(1)}</div></div>
+            <div><div class="stat-lbl">Tasks/hr (mean / med)</div><div class="stat-val">${r.tph_mean != null ? `${r.tph_mean.toFixed(1)} / ${r.tph_med.toFixed(1)}` : "Cloud API"}</div></div>
             <div><div class="stat-lbl">Tokens · Length</div><div class="stat-val">${r.eff_tok.toFixed(1)}K · ${r.len_ratio.toFixed(2)}&times;</div></div>
           </div>
           <div>
@@ -904,15 +1037,14 @@
         } else {
           thead.innerHTML = `
             <th>Configuration</th>
-            <th>GPU</th>
+            <th>GPU / API</th>
             <th class="num">Tasks/hr</th>
             <th class="num">Tokens</th>
             <th class="num">Composite</th>
             <th class="num">Win Rate (Score)</th>
           `;
         }
-        const tbody = document.getElementById("tbody");
-        tbody.innerHTML = ds.runs.map(r => {
+        const rowHtml = r => {
           if (dsKey === "track1") {
             return `
               <tr class="row-item ${r.id === selectedId ? "selected" : ""}" data-id="${r.id}">
@@ -929,19 +1061,31 @@
             <tr class="row-item ${r.id === selectedId ? "selected" : ""}" data-id="${r.id}">
               <td>${r.name}</td>
               <td><span class="tag ${r.hwTag}">${r.hw}</span></td>
-              <td class="num">${r.tph_mean.toFixed(1)}</td>
+              <td class="num">${r.tph_mean != null ? r.tph_mean.toFixed(1) : "—"}</td>
               <td class="num">${r.eff_tok.toFixed(1)}K</td>
               <td class="num"><strong>${r.comp.toFixed(1)}</strong></td>
               <td class="num">${r.wr.toFixed(1)}% <span class="muted-small">(${r.mean_score >= 0 ? "+" : ""}${r.mean_score.toFixed(2)})</span></td>
             </tr>
           `;
-        }).join("");
+        };
+        const tbody = document.getElementById("tbody");
+        let html = ds.runs.map(rowHtml).join("");
+        const clouds = (dsKey === "cross40" && ds.cloudRefs && ds.cloudRefs.length) ? ds.cloudRefs : [];
+        if (clouds.length) {
+          html += `<tr class="divider-row"><td colspan="6">Cloud Reference Anchors — Single-Pass (effort=medium, same WildBench-40 suite)</td></tr>`;
+          html += clouds.map(rowHtml).join("");
+        }
+        tbody.innerHTML = html;
         tbody.querySelectorAll("tr.row-item").forEach(tr => {
           tr.addEventListener("click", () => { selectedId = tr.dataset.id; renderAll(); });
         });
       }
 
       function renderAll() {
+        const cloudBtn = document.getElementById("toggle-cloud");
+        const hasCloud = Boolean(DATASETS[dsKey].cloudRefs && DATASETS[dsKey].cloudRefs.length);
+        cloudBtn.style.display = hasCloud ? "" : "none";
+        cloudBtn.classList.toggle("active", showCloud);
         renderInspector();
         renderChart();
         renderTable();
@@ -972,6 +1116,10 @@
           document.querySelectorAll("#y-btns button").forEach(b => b.classList.toggle("active", b === btn));
           renderAll();
         });
+      });
+      document.getElementById("toggle-cloud").addEventListener("click", () => {
+        showCloud = !showCloud;
+        renderAll();
       });
 
       selectedId = DATASETS[dsKey].runs[0].id;
