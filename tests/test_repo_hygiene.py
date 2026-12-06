@@ -101,10 +101,12 @@ def test_1x_and_2x_docs_share_common_assets_and_nav() -> None:
     docs = REPO_ROOT / "docs"
     assert (docs / "pareto-common.css").is_file()
     assert (docs / "pareto-chart.js").is_file()
-    for page in ("index.html", "2x-gb10.html"):
+    for page in ("index.html", "2x-gb10.html", "ttc-harness.html"):
         text = (docs / page).read_text(encoding="utf-8")
         assert 'href="pareto-common.css"' in text
-        assert 'src="pareto-chart.js"' in text
         assert 'href="index.html"' in text
         assert 'href="2x-gb10.html"' in text
-        assert "window.initParetoPage(" in text
+        assert 'href="ttc-harness.html"' in text
+        if page != "ttc-harness.html":
+            assert 'src="pareto-chart.js"' in text
+            assert "window.initParetoPage(" in text

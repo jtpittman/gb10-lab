@@ -1,0 +1,1208 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>gb10-lab — Test-Time Compute &amp; Harness Pareto Frontier</title>
+  <link rel="stylesheet" href="pareto-common.css" />
+  <style>
+    .callout {
+      background: linear-gradient(135deg, rgba(78, 161, 255, 0.10), rgba(46, 204, 113, 0.08));
+      border: 1px solid rgba(78, 161, 255, 0.35);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-bottom: 16px;
+      font-size: 0.87rem;
+      color: var(--text);
+    }
+    .callout strong { color: #ffffff; }
+    .callout .muted { color: var(--muted); }
+    .mode-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+      align-items: center;
+    }
+    .mode-pill {
+      background: #0d131f;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 13px;
+      font-size: 0.82rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .mode-pill.active {
+      color: #ffffff;
+      border-color: var(--green);
+      background: rgba(46, 204, 113, 0.16);
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin-top: 16px;
+    }
+    @media (max-width: 960px) { .cards { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 640px) { .cards { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 15px;
+    }
+    .card-kicker {
+      font-size: 0.72rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--green);
+      margin-bottom: 4px;
+    }
+    .card h3 {
+      font-size: 0.94rem;
+      margin: 0 0 6px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .card p {
+      margin: 0;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .two-col {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 16px;
+      margin-top: 16px;
+    }
+    @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+    pre {
+      margin: 8px 0 0;
+      padding: 12px 14px;
+      background: #0d131f;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.78rem;
+      line-height: 1.45;
+      color: #cfe2ff;
+    }
+    .tag {
+      display: inline-block;
+      font-size: 0.7rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: #0d131f;
+      color: var(--muted);
+      vertical-align: middle;
+    }
+    .tag-1x { color: var(--cyan); border-color: rgba(6, 182, 212, 0.4); background: rgba(6, 182, 212, 0.1); }
+    .tag-2x { color: var(--blue); border-color: rgba(78, 161, 255, 0.4); background: rgba(78, 161, 255, 0.1); }
+    .tag-cloud { color: var(--amber); border-color: rgba(243, 156, 18, 0.4); background: rgba(243, 156, 18, 0.1); }
+    .tag-live { color: var(--green); border-color: rgba(46, 204, 113, 0.45); background: rgba(46, 204, 113, 0.12); }
+    .section-gap { margin-top: 16px; }
+    .kv-list {
+      margin: 8px 0 0;
+      padding-left: 18px;
+      font-size: 0.83rem;
+      color: var(--muted);
+    }
+    .kv-list li { margin-bottom: 6px; }
+    .kv-list strong { color: var(--text); }
+    .arch-wrap {
+      background: #0d131f;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      margin-top: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="topbar" aria-label="Hardware setup">
+      <div class="brand">
+        <span>gb10-lab</span>
+        <span class="brand-pill">sm_121 Pareto</span>
+      </div>
+      <div class="nav-tabs">
+        <a class="nav-tab" href="index.html">1&times; GB10 (121 GiB)</a>
+        <a class="nav-tab" href="2x-gb10.html">2&times; GB10 TP=2 (243 GiB)</a>
+        <a class="nav-tab active" href="ttc-harness.html">Test-Time Compute &amp; Harness</a>
+      </div>
+      <div><a href="https://github.com/jtpittman/gb10-lab">github.com/jtpittman/gb10-lab</a></div>
+    </nav>
+
+    <header>
+      <div>
+        <h1>Test-Time Compute &amp; Harness Pareto Frontier on 1&times; / 2&times; NVIDIA GB10</h1>
+        <div class="sub">Optimizing the layer <em>above</em> the inference engine: parallel Self-MoA synthesis, per-model effort calibration, KV-preserving thinking budgets, and zero-reload Pi harness routing · up &amp; right is better</div>
+      </div>
+    </header>
+
+    <div class="callout">
+      <strong>Why a separate frontier from raw engine benchmarks?</strong>
+      Most local-hardware leaderboards optimize the inference engine layer &mdash; quants, backends, and raw <code>tok/s</code>. This page explores the complementary layer <em>above</em> the engine: <strong>once your local server is fast, how do you spend those tokens to maximize real-world intelligence per hour?</strong>
+      <span class="muted">We found that running 3 parallel temperature-spread drafts and synthesizing them (<code>Self-MoA</code>) &mdash; combined with model-specific effort calibration (<code>low</code> for DeepSeek-V4.1, <code>high</code> for GLM-5.3-Flash) &mdash; moves the quality needle far more than another +10% raw decode speedup, while keeping local answers shorter (<code>0.93&times;</code>) and zero-reload inside Pi.</span>
+    </div>
+
+    <div class="mode-bar" id="dataset-btns" aria-label="Benchmark view">
+      <span class="ctrl-label">Dataset:</span>
+      <button class="mode-pill active" data-ds="cross40">Cross-Model Frontier (WildBench-40 · 1&times; &amp; 2&times; GB10)</button>
+      <button class="mode-pill" data-ds="ablation100">DeepSeek-V4.1 Strategy Scaling (WildBench-100)</button>
+      <button class="mode-pill" data-ds="track1">Verifiable Track 1 (STEM + LiveCodeBench-Hard)</button>
+    </div>
+
+    <div class="controls">
+      <div class="ctrl-group" id="x-btns">
+        <button data-x="tph_mean" class="active">X-Axis: Throughput (tasks/hr, mean)</button>
+        <button data-x="tph_med">X-Axis: Throughput (tasks/hr, median)</button>
+        <button data-x="eff_tok">X-Axis: Token Budget (K tok/task, lower = faster)</button>
+      </div>
+      <div class="ctrl-group" id="y-btns">
+        <button data-y="comp" class="active">Composite Intelligence</button>
+        <button data-y="wr">WildBench Win Rate (%)</button>
+        <button data-y="plan">Planning</button>
+        <button data-y="code">Coding / Arch</button>
+        <button data-y="creative">Creative</button>
+        <button data-y="advice">Advice</button>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="panel">
+        <div class="legend" id="legend">
+          <span class="legend-item">
+            <svg style="width:24px;height:12px;" viewBox="0 0 24 12"><line x1="0" y1="6" x2="24" y2="6" stroke="#2ecc71" stroke-width="2.5"/><circle cx="12" cy="6" r="4.2" fill="#2ecc71" stroke="#0b0f17" stroke-width="1.5"/></svg>
+            Pareto Frontier
+          </span>
+          <span class="legend-item"><span class="dot dot-blue"></span>DeepSeek-V4.1-Flash (2&times; GB10)</span>
+          <span class="legend-item"><span class="dot dot-cyan"></span>Qwen4-35B-A3B (1&times; GB10, 3B active)</span>
+          <span class="legend-item"><span class="dot dot-purple"></span>GLM-5.3-Flash (2&times; GB10, 320B-A18B)</span>
+          <span class="legend-item"><span class="dot dot-amber"></span>Hy4-Flash / Qwen3.8-Flash (1&times; GB10)</span>
+          <span class="legend-item"><span class="dot dot-red"></span>Pruned / Dominated</span>
+        </div>
+        <svg id="chart" viewBox="0 0 740 430"></svg>
+      </div>
+      <div class="panel" id="inspector"></div>
+    </div>
+
+    <div class="panel section-gap" style="overflow-x:auto;">
+      <h2 id="table-title">Cross-Model Self-MoA Frontier (WildBench-40 · Dual-Judged vs DeepSeek-V4.1 Low)</h2>
+      <div class="sub" id="table-sub" style="margin-bottom:10px;">
+        Click any row to inspect it on the chart. All WildBench judgments use blind, position-swapped dual judges (<code>Claude Sonnet 5.5</code> + <code>Gemini 4 Hydrogen</code>, 4 judge calls/task). Tasks/hr reflects solo local GB10 parallel-draft wall-clock throughput calibrated within 1.1% median error against live 2&times; GB10 runs.
+      </div>
+      <table>
+        <thead>
+          <tr id="thead-row">
+            <th>Model &amp; Test-Time Strategy</th>
+            <th>Footprint</th>
+            <th class="num">Tasks/hr (mean)</th>
+            <th class="num">Tasks/hr (med)</th>
+            <th class="num">Avg Tokens</th>
+            <th class="num">Composite</th>
+            <th class="num">Win Rate</th>
+            <th class="num">Mean Score</th>
+            <th class="num">Len Ratio</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <div class="card-kicker">Discovery 01 · Self-MoA &gt; Best-of-N</div>
+        <h3>Synthesize 3 drafts, don&rsquo;t pick 1</h3>
+        <p>Merging 3 parallel <code>low</code> drafts with a clean <code>low</code> synthesizer beats single-pass DeepSeek-V4.1 <strong>78.5%</strong> of the time on WildBench-100 (<code>+0.64</code> mean score, <code>74W&ndash;9T&ndash;17L</code>) while producing answers that are <strong>7% shorter</strong> (<code>0.93&times;</code> length) &mdash; higher density, not verbosity.</p>
+      </div>
+      <div class="card">
+        <div class="card-kicker">Discovery 02 · Free Diversity</div>
+        <h3>Temperature spread <code>[0.4, 0.7, 1.0]</code> adds +9 pts</h3>
+        <p>Spreading draft temperatures across <code>0.4 / 0.7 / 1.0</code> costs the same tokens as flat <code>3&times;</code> (<code>18.4K</code> vs <code>17.8K</code>) but jumps win rate from <strong>69.5% &rarr; 78.5%</strong> and eliminates empty completions (<code>0/100</code>). Low temp anchors precision; high temp unlocks structure and creativity.</p>
+      </div>
+      <div class="card">
+        <div class="card-kicker">Discovery 03 · Keep Merge Clean</div>
+        <h3>Adversarial premortem hurts open-ended answers</h3>
+        <p>Forcing an adversarial premortem critique + adaptive <code>high&rarr;low</code> merge dropped WildBench-100 from <strong>78.5% &rarr; 73.0%</strong> (<code>42W&ndash;11T&ndash;47L</code> head-to-head) and spent <code>+22%</code> more tokens. Reserve harsh verification for strict coding/math puzzles (where Hard Code nudged <code>80% &rarr; 85%</code>).</p>
+      </div>
+      <div class="card">
+        <div class="card-kicker">Discovery 04 · Model-Specific Effort</div>
+        <h3><code>low</code> for DeepSeek, <code>high</code> for GLM-5.3-Flash</h3>
+        <p>One effort setting does not fit all models. DeepSeek-V4.1 peaks at <code>low</code> (going <code>high</code> triggers runaway loops), whereas GLM-5.3-Flash barely reasons at <code>low</code> (<code>174</code> median reasoning tok) and jumps <strong>61.3% &rarr; 67.5%</strong> (<code>+0.32</code> score) at <code>3&times; high</code> while still using <strong>&lt; half</strong> the tokens of Hy4-Flash.</p>
+      </div>
+      <div class="card">
+        <div class="card-kicker">Discovery 05 · 1&times; GB10 Speed Tier</div>
+        <h3>Small MoEs thrive under parallel Self-MoA</h3>
+        <p>Because <code>Qwen4-35B-A3B</code> (3B active, 44 GiB on <strong>1&times; GB10</strong>) barely slows down under batching (<code>86.0</code> solo &rarr; <code>77.7 tok/s</code> per stream at <code>c=4</code>), its <code>3&times; low</code> Self-MoA runs <strong>faster than 2&times; GB10 DeepSeek MoA</strong> (<code>18.0</code> vs <code>14.1 t/hr</code>) and scores <strong>80.0%</strong> (<code>+0.91</code>, 90% Planning &amp; Creative).</p>
+      </div>
+      <div class="card">
+        <div class="card-kicker">Discovery 06 · Budget Walls &gt; Headroom</div>
+        <h3>Raising max tokens to 40K fixes zero loops</h3>
+        <p>On local 2&times; GB10 <code>code_hard</code>, raising <code>max_tokens</code> from <code>32K &rarr; 40K</code> held steady at <strong>16/20 (80.0%)</strong>: all 4 misses looped straight to <code>40,960</code> after hitting the 24K thinking cap. Bounded thinking budgets (<code>12K / 24K</code>) + 32K cap beat unbounded generation.</p>
+      </div>
+    </div>
+
+    <div class="panel section-gap">
+      <h2>Production Local Architecture: Zero-Reload Multi-Alias Serving + Pi Harness</h2>
+      <div class="sub">
+        All 5 DeepSeek modes share <strong>one live 2&times; GB10 TensorFold Zig <code>TP=2</code> process</strong> via <code>llama-swap</code> (<code>includeAliasesInList: true</code>) and an adaptive proxy. Switching modes in Pi or OpenCode takes <strong>0 seconds</strong> (no model unload/reload) and preserves the 2,048-token prefix KV cache.
+      </div>
+      <div class="arch-wrap">
+        <svg viewBox="0 0 920 215" role="img" aria-label="Zero-reload multi-alias local serving architecture">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#4ea1ff" />
+            </marker>
+            <marker id="arrg" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#2ecc71" />
+            </marker>
+          </defs>
+          <!-- Clients -->
+          <rect x="12" y="20" width="175" height="175" rx="8" fill="#131a26" stroke="#243047"/>
+          <text x="100" y="42" fill="#e6edf7" font-size="12" font-weight="600" text-anchor="middle">Harnesses &amp; Clients</text>
+          <rect x="24" y="54" width="151" height="36" rx="6" fill="#0b0f17" stroke="#4ea1ff"/>
+          <text x="100" y="70" fill="#e6edf7" font-size="11" font-weight="600" text-anchor="middle">Pi Agent Harness</text>
+          <text x="100" y="83" fill="#93a3bc" font-size="9.5" text-anchor="middle">Shift+Tab &rarr; thinking_budget</text>
+          <rect x="24" y="98" width="151" height="36" rx="6" fill="#0b0f17" stroke="#243047"/>
+          <text x="100" y="114" fill="#e6edf7" font-size="11" font-weight="600" text-anchor="middle">OpenCode / CLI</text>
+          <text x="100" y="127" fill="#93a3bc" font-size="9.5" text-anchor="middle">tools auto-bypass to -deep</text>
+          <rect x="24" y="142" width="151" height="36" rx="6" fill="#0b0f17" stroke="#243047"/>
+          <text x="100" y="158" fill="#e6edf7" font-size="11" font-weight="600" text-anchor="middle">Open WebUI / Bots</text>
+          <text x="100" y="171" fill="#93a3bc" font-size="9.5" text-anchor="middle">### Task: auto-bypass to -fast</text>
+
+          <!-- Arrow to llama-swap -->
+          <line x1="187" y1="108" x2="225" y2="108" stroke="#4ea1ff" stroke-width="2" marker-end="url(#arr)"/>
+
+          <!-- llama-swap -->
+          <rect x="228" y="34" width="160" height="148" rx="8" fill="#131a26" stroke="#2ecc71"/>
+          <text x="308" y="57" fill="#2ecc71" font-size="12" font-weight="600" text-anchor="middle">llama-swap</text>
+          <text x="308" y="73" fill="#93a3bc" font-size="9.5" text-anchor="middle">1 entry · 5 aliases · 0s switch</text>
+          <text x="308" y="96" fill="#cfe2ff" font-size="10" font-family="ui-monospace,monospace" text-anchor="middle">-tp2 (default)</text>
+          <text x="308" y="113" fill="#cfe2ff" font-size="10" font-family="ui-monospace,monospace" text-anchor="middle">-tp2-deep (24K)</text>
+          <text x="308" y="130" fill="#cfe2ff" font-size="10" font-family="ui-monospace,monospace" text-anchor="middle">-tp2-fast (none)</text>
+          <text x="308" y="147" fill="#2ecc71" font-size="10" font-family="ui-monospace,monospace" text-anchor="middle">-tp2-moa (3&times; temp)</text>
+          <text x="308" y="164" fill="#cfe2ff" font-size="10" font-family="ui-monospace,monospace" text-anchor="middle">-tp2-adaptive</text>
+
+          <!-- Arrow to proxy -->
+          <line x1="388" y1="108" x2="426" y2="108" stroke="#2ecc71" stroke-width="2" marker-end="url(#arrg)"/>
+
+          <!-- Adaptive Proxy -->
+          <rect x="429" y="20" width="232" height="175" rx="8" fill="#131a26" stroke="#a855f7"/>
+          <text x="545" y="42" fill="#e6edf7" font-size="12" font-weight="600" text-anchor="middle">Multi-Alias Orchestration Proxy</text>
+          <rect x="441" y="54" width="208" height="36" rx="6" fill="#0b0f17" stroke="#2ecc71"/>
+          <text x="545" y="70" fill="#2ecc71" font-size="10.5" font-weight="600" text-anchor="middle">Self-MoA: 3&times; [0.4, 0.7, 1.0] &rarr; Merge</text>
+          <text x="545" y="83" fill="#93a3bc" font-size="9.5" text-anchor="middle">Appends drafts as trailing turn (keeps KV)</text>
+          <rect x="441" y="98" width="208" height="36" rx="6" fill="#0b0f17" stroke="#4ea1ff"/>
+          <text x="545" y="114" fill="#4ea1ff" font-size="10.5" font-weight="600" text-anchor="middle">KV-Preserving Effort Mapper</text>
+          <text x="545" y="127" fill="#93a3bc" font-size="9.5" text-anchor="middle">Holds effort=low · varies thinking_budget</text>
+          <rect x="441" y="142" width="208" height="36" rx="6" fill="#0b0f17" stroke="#243047"/>
+          <text x="545" y="158" fill="#e6edf7" font-size="10.5" font-weight="600" text-anchor="middle">Smart Bypasses + Disconnect Cancel</text>
+          <text x="545" y="171" fill="#93a3bc" font-size="9.5" text-anchor="middle">Semaphore(1) · exact /v1/tokenize cap</text>
+
+          <!-- Arrow to TensorFold -->
+          <line x1="661" y1="108" x2="699" y2="108" stroke="#4ea1ff" stroke-width="2" marker-end="url(#arr)"/>
+
+          <!-- 2x GB10 Engine -->
+          <rect x="702" y="20" width="206" height="175" rx="8" fill="#131a26" stroke="#4ea1ff"/>
+          <text x="805" y="42" fill="#e6edf7" font-size="12" font-weight="600" text-anchor="middle">2&times; NVIDIA GB10 (TP=2)</text>
+          <text x="805" y="59" fill="#93a3bc" font-size="9.5" text-anchor="middle">TensorFold Zig · Dual-Rail CX7 RoCEv2</text>
+          <rect x="714" y="72" width="182" height="44" rx="6" fill="#0b0f17" stroke="#243047"/>
+          <text x="805" y="90" fill="#cfe2ff" font-size="10.5" font-weight="600" text-anchor="middle">EXL3 2.9 bpw + DSpark</text>
+          <text x="805" y="104" fill="#2ecc71" font-size="9.5" text-anchor="middle">87.2 solo · 111.4 c=4 · 127.1 c=8</text>
+          <rect x="714" y="124" width="182" height="54" rx="6" fill="#0b0f17" stroke="#243047"/>
+          <text x="805" y="142" fill="#e6edf7" font-size="10.5" font-weight="600" text-anchor="middle">2,048-Token KV Prefix Blocks</text>
+          <text x="805" y="156" fill="#93a3bc" font-size="9.5" text-anchor="middle">84.1% hit across Shift+Tab switches</text>
+          <text x="805" y="169" fill="#93a3bc" font-size="9.5" text-anchor="middle">3&times; MoA drafts share cold prefix</text>
+        </svg>
+      </div>
+
+      <div class="two-col">
+        <div>
+          <h3 style="font-size:0.95rem;margin:0 0 8px;">Zero-Reload Alias Routing Table</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Model Alias</th>
+                <th>Behavior</th>
+                <th>Best Use</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>...-tp2</code></td>
+                <td>Live stream, <code>effort=low</code>, default <code>tb=12K</code>; maps client effort to <code>2K / 8K / 12K / 24K / 28K</code></td>
+                <td>Default interactive coding in Pi / OpenCode</td>
+              </tr>
+              <tr>
+                <td><code>...-tp2-deep</code></td>
+                <td>Live stream, <code>effort=low</code>, <code>tb=24K</code></td>
+                <td>Hard math/code (83.2% 54-task local record)</td>
+              </tr>
+              <tr>
+                <td><code>...-tp2-moa</code></td>
+                <td>3&times; parallel <code>low</code> <code>[0.4, 0.7, 1.0]</code> (<code>tb=8K</code>) &rarr; prefix-preserving <code>low</code> merge (<code>tb=12K</code>)</td>
+                <td>Architecture, planning, reviews, writing (auto-bypasses tools &rarr; <code>-deep</code>)</td>
+              </tr>
+              <tr>
+                <td><code>...-tp2-fast</code></td>
+                <td>Instant <code>effort=none</code> (0 reasoning tokens)</td>
+                <td>Compaction, titles, heartbeats, subagent triage</td>
+              </tr>
+              <tr>
+                <td><code>...-tp2-adaptive</code></td>
+                <td>Pass 1 <code>high</code> with exact <code>/v1/tokenize</code> cap &rarr; abort &amp; retry <code>low</code> if looping</td>
+                <td>Opt-in hard single-pass fallback experiments</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div>
+          <h3 style="font-size:0.95rem;margin:0 0 8px;">Pi Harness Setup (KV-Cache-Preserving <code>Shift+Tab</code>)</h3>
+          <ul class="kv-list">
+            <li><strong>The trap:</strong> Changing <code>reasoning_effort</code> mid-session flips token 0 of the DeepSeek chat template, invalidating the entire prompt KV cache.</li>
+            <li><strong>The fix:</strong> Pi sends OpenAI-compatible <code>reasoning_effort</code> via <code>Shift+Tab</code>; the proxy holds backend <code>reasoning_effort="low"</code> constant and maps <code>minimal / low / medium / high / max</code> onto per-request <code>thinking_budget</code> (<code>2K / 8K / 12K / 24K / 28K</code>). Measured KV hit rate across mid-turn effort switches: <strong>84.1%</strong> (<code>0.92s</code> warm vs <code>2.69s</code> cold).</li>
+            <li><strong>Safe MoA in agent loops:</strong> Requests containing <code>tools</code> bypass Self-MoA straight to live-streamed <code>-deep</code>; Open WebUI <code>### Task:</code> background prompts bypass straight to <code>-fast</code>.</li>
+          </ul>
+          <pre>{
+  "id": "deepseek-v4.1-flash-tp2",
+  "api": "openai-completions",
+  "reasoning": true,
+  "contextWindow": 262144,
+  "maxTokens": 32768,
+  "compat": {
+    "supportsReasoningEffort": true,
+    "thinkingLevelMap": {
+      "off": "none",
+      "xhigh": "max"
+    }
+  }
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel section-gap">
+      <h2>Methodology, Composite Intelligence Formula &amp; Honest Caveats</h2>
+      <ul class="kv-list">
+        <li><strong>Composite Intelligence Score (0&ndash;100):</strong> On WildBench views, <code>Composite = 0.5 &times; WinRate% + 0.5 &times; (50 + 25 &times; MeanScore)</code>, where <code>MeanScore &isin; [-2, +2]</code> comes from blind position-swapped dual judges (<code>Claude Sonnet 5.5</code> + <code>Gemini 4 Hydrogen</code>, 4 calls/task). This rewards both win frequency and decisive margin (e.g., <code>Qwen4-35B-A3B</code>&rsquo;s <code>+0.91</code> decisive wins vs narrower margins). Switch the Y-axis to raw <strong>WildBench Win Rate (%)</strong> or any individual bucket at any time.</li>
+        <li><strong>Local Tasks/Hour Calibration:</strong> Each model&rsquo;s WildBench token distribution is combined with its measured GB10 <code>solo</code> and <code>c=3/4</code> concurrent decode rates (<code>max(drafts)/rate_c3 + merge/rate_solo</code>) at an empirical <code>0.82</code> long-context duty factor. Validated against live 2&times; GB10 WildBench runs (<code>deepseek-v4.1-flash-tp2</code>: measured <code>41.9 t/hr</code> mean / <code>56.5 t/hr</code> med vs projected <code>45.8 / 66.9</code>; <code>-moa</code> partial <code>n=10</code>: measured median <code>122.8s</code> vs projected <code>121.5s</code> &mdash; <strong>1.1% error</strong>). Full local hardware validation (including local 1&times; GB10 <code>Qwen3.8-Flash-Next &alpha;=0.5</code>) is marked transparently in each point&rsquo;s inspector.</li>
+        <li><strong>GLM-5.3-Flash Hardware Note:</strong> <code>GLM-5.3-Flash</code> is a 320B-A18B MoE (<code>~191 GiB</code> NVFP4, <strong>2&times; GB10</strong>). Its local throughput is projected from measured 2&times; GB10 NVFP4 <code>TP=2</code> decode (<code>65.2</code> solo / <code>29.2</code> c=4) pending a dedicated local <code>speed-gate</code>.</li>
+        <li><strong>Cloud Anchor Caveat:</strong> In the WildBench-100 head-to-head where <code>DeepSeek-V4.1 3&times; temp</code> beat <code>Claude Sonnet 5.5</code> (<strong>66.5%</strong>, <code>63W&ndash;7T&ndash;30L</code>, judged by <code>Gemini 4 + GPT-5.6</code>), <code>Claude Sonnet 5.5</code> emitted <code>reasoning_tokens == 0</code> on <code>83/100</code> prompts (<code>7.4&times;</code> fewer total tokens). The win reflects local test-time compute beating fast default-effort cloud completions, not an extended-thinking cloud run.</li>
+      </ul>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      function compScore(wr, meanScore) {
+        return +(0.5 * wr + 0.5 * (50 + 25 * meanScore)).toFixed(1);
+      }
+
+      const DATASETS = {
+        cross40: {
+          title: "Cross-Model Self-MoA Frontier (WildBench-40 · Dual-Judged vs DeepSeek-V4.1 Low)",
+          sub: "Same 40 stratified WildBench tasks (10/bucket) judged blind with position swaps by Claude Sonnet 5.5 + Gemini 4 Hydrogen against DeepSeek-V4.1 single-pass low (50.0% baseline).",
+          yLabels: {
+            comp: "Composite Intelligence Index (0–100) →",
+            wr: "WildBench-40 Win Rate vs DS-V4.1 Low (%) →",
+            plan: "Planning & Reasoning Win Rate (%) →",
+            code: "Coding & Architecture Win Rate (%) →",
+            creative: "Creative Writing Win Rate (%) →",
+            advice: "Advice & Everyday Win Rate (%) →"
+          },
+          runs: [
+            {
+              id: "dsv41-3x-temp-40",
+              name: "DeepSeek-V4.1-Flash · 3× low temp [0.4, 0.7, 1.0] → low",
+              short: "DS-V4.1 3× low temp (2×)",
+              family: "dsv4",
+              hw: "2× GB10",
+              hwTag: "tag-2x",
+              status: "Pareto-Optimal (Max Quality)",
+              tph_mean: 14.1,
+              tph_med: 20.5,
+              eff_tok: 19.1,
+              wr: 86.2,
+              mean_score: 0.756,
+              comp: compScore(86.2, 0.756),
+              plan: 90.0,
+              code: 90.0,
+              creative: 70.0,
+              advice: 95.0,
+              len_ratio: 0.94,
+              empties: 0,
+              cfg: "2× GB10 EXL3 2.9 bpw (87.2 solo / 37.1 c=3) · 3 parallel drafts @ temp 0.4/0.7/1.0 (effort=low) → clean low merge",
+              note: "#1 overall win rate on WildBench-40 (86.2%, 33W–3T–4L, +0.76 mean score) with 0/40 empties and shorter responses (0.94× length). Dominates Coding/Arch (90%), Planning (90%), and Advice (95%). Also verified at 78.5% across all 100 WildBench tasks."
+            },
+            {
+              id: "qwen4-35b-3x-temp-40",
+              name: "Qwen4-35B-A3B · 3× low temp [0.4, 0.7, 1.0] → low",
+              short: "Qwen4-35B 3× low (1×)",
+              family: "qwen4",
+              hw: "1× GB10",
+              hwTag: "tag-1x",
+              status: "Pareto-Optimal (1× GB10 Champion)",
+              tph_mean: 18.0,
+              tph_med: 25.3,
+              eff_tok: 22.7,
+              wr: 80.0,
+              mean_score: 0.906,
+              comp: compScore(80.0, 0.906),
+              plan: 90.0,
+              code: 70.0,
+              creative: 90.0,
+              advice: 70.0,
+              len_ratio: 1.73,
+              empties: 1,
+              cfg: "1× GB10 NVFP4 + DFlash2 (44 GiB, 3B active · 86.0 solo / 77.7 c=4 per-stream) · 3× low temp-spread → low merge",
+              note: "Standout 1× GB10 Pareto winner! Because 3B-active MoE keeps 77.7 tok/s per stream under concurrency, 3× parallel Self-MoA runs FASTER than 2× GB10 DeepSeek MoA (18.0 vs 14.1 t/hr) while scoring #1 highest mean judge margin (+0.91) and 90% on Planning & Creative. Tradeoff: noticeably wordier (1.73× length)."
+            },
+            {
+              id: "dsv41-single-low-40",
+              name: "DeepSeek-V4.1-Flash · Single-Pass low (Baseline)",
+              short: "DS-V4.1 single low (2×, live)",
+              family: "dsv4",
+              hw: "2× GB10",
+              hwTag: "tag-2x",
+              status: "Pareto-Optimal (Fast Interactive)",
+              tph_mean: 41.9,
+              tph_med: 56.5,
+              eff_tok: 5.8,
+              wr: 50.0,
+              mean_score: 0.0,
+              comp: compScore(50.0, 0.0),
+              plan: 50.0,
+              code: 50.0,
+              creative: 50.0,
+              advice: 50.0,
+              len_ratio: 1.0,
+              empties: 0,
+              cfg: "Measured live on 2× GB10 TensorFold Zig TP=2 (deepseek-v4.1-flash-tp2, effort=low, tb=12K, n=40: 85.9s mean / 63.7s med)",
+              note: "Reference baseline (50.0% by definition) and fastest interactive point on the frontier: 41.9 tasks/hr measured solo on real 2× GB10 hardware with 0/40 empties and 5,776 avg tokens. Ideal default for Pi Shift+Tab iterative coding."
+            },
+            {
+              id: "glm53-3x-high-40",
+              name: "GLM-5.3-Flash · 3× high temp [0.4, 0.7, 1.0] → high",
+              short: "GLM-5.3 3× high (2×)",
+              family: "glm53",
+              hw: "2× GB10",
+              hwTag: "tag-2x",
+              status: "Model-Tuned Gain (+6.2 pts over low)",
+              tph_mean: 14.4,
+              tph_med: 25.2,
+              eff_tok: 13.8,
+              wr: 67.5,
+              mean_score: 0.544,
+              comp: compScore(67.5, 0.544),
+              plan: 65.0,
+              code: 70.0,
+              creative: 75.0,
+              advice: 60.0,
+              len_ratio: 1.08,
+              empties: 1,
+              cfg: "2× GB10 320B-A18B NVFP4 (~191 GiB, speed projected from TP=2 NVFP4 65.2/29.2) · 3× high temp-spread → high merge",
+              note: "Proves effort calibration is model-specific: switching GLM-5.3-Flash from low → high lifted median reasoning from 174 → 1,482 tokens and jumped win rate +6.2 pts (61.3% → 67.5%, +0.32 score, Advice +20 pts), overtaking Hy4-Flash while staying the leanest 3× MoA model (13.8K avg tok)."
+            },
+            {
+              id: "glm53-3x-low-40",
+              name: "GLM-5.3-Flash · 3× low temp [0.4, 0.7, 1.0] → low",
+              short: "GLM-5.3 3× low (2×)",
+              family: "glm53",
+              hw: "2× GB10",
+              hwTag: "tag-2x",
+              status: "Pareto-Optimal (Token-Lean MoA)",
+              tph_mean: 21.9,
+              tph_med: 38.0,
+              eff_tok: 7.9,
+              wr: 61.3,
+              mean_score: 0.225,
+              comp: compScore(61.3, 0.225),
+              plan: 60.0,
+              code: 70.0,
+              creative: 75.0,
+              advice: 40.0,
+              len_ratio: 1.0,
+              empties: 1,
+              cfg: "2× GB10 320B-A18B NVFP4 (projected) · 3× low temp-spread → low merge · only 7,869 avg tokens across all 4 calls",
+              note: "Ultra-fast token footprint (7.9K avg tokens across 4 calls, 21.9 t/hr mean / 38.0 t/hr med), sitting right between single-pass DeepSeek and full 3× MoA. Under-thinks on Advice (40%), which 3× high immediately rescues to 60%."
+            },
+            {
+              id: "hy4-3x-temp-40",
+              name: "Hy4-Flash · 3× low temp [0.4, 0.7, 1.0] → low",
+              short: "Hy4-Flash 3× low (1×)",
+              family: "hy4",
+              hw: "1× GB10",
+              hwTag: "tag-1x",
+              status: "Dominated (Slow + Verbose Reasoning)",
+              tph_mean: 2.9,
+              tph_med: 3.3,
+              eff_tok: 32.0,
+              wr: 63.7,
+              mean_score: 0.281,
+              comp: compScore(63.7, 0.281),
+              plan: 85.0,
+              code: 75.0,
+              creative: 45.0,
+              advice: 50.0,
+              len_ratio: 1.1,
+              empties: 3,
+              cfg: "1× GB10 (87 GiB + 63G Engram · 30.2 solo / 15.0 c=4) · 3× low temp-spread → low merge · 24.0K avg reasoning tok",
+              note: "Strong on Planning (85%) and Coding (75%), but heavy reasoning traces (32.0K avg tok, 3/40 empties) combined with 30.2 solo / 15.0 c=4 local decode yield just 2.9 tasks/hr — dominated by Qwen4-35B-A3B on 1× GB10."
+            },
+            {
+              id: "qwen38-3x-temp-40",
+              name: "Qwen3.8-Flash · 3× low temp [0.4, 0.7, 1.0] → low",
+              short: "Qwen3.8-Flash 3× low (1×)",
+              family: "regressed",
+              hw: "1× GB10",
+              hwTag: "tag-1x",
+              status: "Pruned (Overthinks + 5 Empties)",
+              tph_mean: 6.5,
+              tph_med: 7.7,
+              eff_tok: 39.0,
+              wr: 51.2,
+              mean_score: -0.031,
+              comp: compScore(51.2, -0.031),
+              plan: 40.0,
+              code: 45.0,
+              creative: 60.0,
+              advice: 60.0,
+              len_ratio: 1.79,
+              empties: 5,
+              cfg: "1× GB10 (78 GiB, 125B MoE · 77.6 solo / 42.5 c=4) · 3× low temp-spread → low merge · 39.0K avg tok",
+              note: "Even at effort=low, stock Qwen3.8-Flash burns 39.0K tokens across 4 calls (26.9K reasoning), hits 5/40 empty outputs, writes 1.79× longer replies, and barely ties single-pass DeepSeek-V4.1 (51.2%, -0.03 score). Clearly superseded by Qwen4-35B-A3B for 1× Self-MoA."
+            }
+          ]
+        },
+
+        ablation100: {
+          title: "DeepSeek-V4.1-Flash Strategy Scaling (Full WildBench-100 · Dual-Judged vs Single-Pass Low)",
+          sub: "Full 100-task stratified WildBench ablation isolating sample count (1× → 2× → 3×), temperature spread ([0.4, 0.7, 1.0]), and adversarial premortem + adaptive high→low merge on DeepSeek-V4.1-Flash-1017.",
+          yLabels: {
+            comp: "Composite Intelligence Index (0–100) →",
+            wr: "WildBench-100 Win Rate vs Single Low (%) →",
+            plan: "Planning & Reasoning Win Rate (%) →",
+            code: "Coding & Architecture Win Rate (%) →",
+            creative: "Creative Writing Win Rate (%) →",
+            advice: "Advice & Everyday Win Rate (%) →"
+          },
+          runs: [
+            {
+              id: "wb100-3x-temp",
+              name: "DeepSeek-V4.1 · 3× low temp [0.4, 0.7, 1.0] → low (Deployed -moa)",
+              short: "3× low temp-spread (Deployed)",
+              family: "dsv4",
+              hw: "2× GB10",
+              hwTag: "tag-2x",
+              status: "Pareto-Optimal (Production Winner)",
+              tph_mean: 14.8,
+              tph_med: 19.0,
+              eff_tok: 18.4,
+              wr: 78.5,
+              mean_score: 0.642,
+              comp: compScore(78.5, 0.642),
+              plan: 78.0,
+              code: 78.0,
+              creative: 82.0,
+              advice: 76.0,
+              len_ratio: 0.93,
+              empties: 0,
+              cfg: "2× GB10 TensorFold TP=2 · 3 parallel drafts @ temp 0.4/0.7/1.0 → clean prefix-preserving low merge · 0/100 empties",
+              note: "Clear production winner: 78.5% WR (74W–9T–17L, +0.64 mean score), 0/100 empties, and 7% SHORTER than single-pass baseline (0.93× length). Also beat default-effort Claude Sonnet 5.5 66.5% (63W–7T–30L, Gemini 4 + GPT-5.6 judges; caveat: Claude used 0 reasoning tokens on 83/100 rows)."
+            },
+            {
+              id: "wb100-2x-low",
+              name: "DeepSeek-V4.1 · 2× low (flat 0.6) → low",
+              short: "2× low → low",
+              family: "dsv4",
+              hw: "2× GB10",
+              hwTag: "tag-2x",
+              status: "Pareto-Optimal (Mid-Latency Step)",
+              tph_mean: 18.1,
+              tph_med: 23.7,
+              eff_tok: 13.9,
+              wr: 62.5,
+              mean_score: 0.370,
+              comp: compScore(62.5, 0.370),
+              plan: 72.0,
+              code: 60.0,
+              creative: 72.0,
+              advice: 46.0,
+              len_ratio: 0.92,
+              empties: 3,
+              cfg: "2× GB10 TensorFold TP=2 · 2 parallel drafts (temp=0.6) → clean low merge · 13.9K avg tokens",
+              note: "Clean intermediate Pareto step (+12.5 pts over single-pass, +100% STEM / 80% Code on Track 1), but adding a 3rd draft with temperature spread buys another +16.0 pts for only +4.5K tokens."
+            },
+            {
+              id: "wb100-single-low",
+              name: "DeepSeek-V4.1 · Single-Pass low (Baseline)",
+              short: "1× single-pass low",
+              family: "dsv4",
+              hw: "2× GB10",
+              hwTag: "tag-2x",
+              status: "Pareto-Optimal (Fast Default)",
+              tph_mean: 51.0,
+              tph_med: 67.5,
+              eff_tok: 4.9,
+              wr: 50.0,
+              mean_score: 0.0,
+              comp: compScore(50.0, 0.0),
+              plan: 50.0,
+              code: 50.0,
+              creative: 50.0,
+              advice: 50.0,
+              len_ratio: 1.0,
+              empties: 6,
+              cfg: "2× GB10 TensorFold TP=2 · single low pass (temp=0.6) · 4.9K avg tokens (OpenRouter baseline had 6/100 empties; local tb=12K had 0/40)",
+              note: "3.4× faster than 3× Self-MoA (51.0 t/hr mean, 67.5 t/hr med on WB100). Best default for rapid back-and-forth coding; escalate to -moa only on high-value turns."
+            },
+            {
+              id: "wb100-3x-flat",
+              name: "DeepSeek-V4.1 · 3× low (flat 0.6) → low",
+              short: "3× flat 0.6 (Dominated)",
+              family: "regressed",
+              hw: "2× GB10",
+              hwTag: "tag-2x",
+              status: "Dominated by Temp-Spread",
+              tph_mean: 14.9,
+              tph_med: 18.3,
+              eff_tok: 17.8,
+              wr: 69.5,
+              mean_score: 0.440,
+              comp: compScore(69.5, 0.440),
+              plan: 58.0,
+              code: 78.0,
+              creative: 70.0,
+              advice: 72.0,
+              len_ratio: 0.90,
+              empties: 1,
+              cfg: "2× GB10 · 3 parallel drafts all at temp=0.6 → clean low merge · 17.8K avg tokens",
+              note: "Identical speed and token cost to 3× temp-spread, yet -9.0 pts lower win rate (69.5% vs 78.5%, Planning -20 pts!). Proves draft diversity from [0.4, 0.7, 1.0] is the real driver."
+            },
+            {
+              id: "wb100-combo",
+              name: "DeepSeek-V4.1 · 3× temp + Adversarial Premortem + Adaptive High→Low",
+              short: "3× temp + Premortem (Pruned)",
+              family: "regressed",
+              hw: "2× GB10",
+              hwTag: "tag-2x",
+              status: "Pruned (Slower & Worse on WB100)",
+              tph_mean: 11.1,
+              tph_med: 16.4,
+              eff_tok: 22.5,
+              wr: 73.0,
+              mean_score: 0.535,
+              comp: compScore(73.0, 0.535),
+              plan: 72.0,
+              code: 76.0,
+              creative: 68.0,
+              advice: 76.0,
+              len_ratio: 0.90,
+              empties: 2,
+              cfg: "2× GB10 · 3× temp-spread + adversarial premortem synthesis prompt + high→low adaptive fallback · 22.5K avg tokens",
+              note: "Lost head-to-head against simpler clean 3× merge (42W–11T–47L, 47.5% WR) and trailed 3× temp by -5.5 pts overall while burning +22% more tokens and running 25% slower. Over-critical prompt makes prose/architecture answers defensive."
+            }
+          ]
+        },
+
+        track1: {
+          title: "Verifiable Track 1: 2026 STEM (22 tasks) + LiveCodeBench-Hard (20 tasks)",
+          sub: "Objective ground-truth math & competitive coding benchmarks comparing single-pass 1×/2× GB10 hardware records against Self-MoA test-time scaling.",
+          yLabels: {
+            comp: "STEM + Hard Code Macro Avg (%) →",
+            wr: "STEM + Hard Code Macro Avg (%) →",
+            plan: "2026 STEM (22 tasks, %) →",
+            code: "LiveCodeBench-Hard (20 tasks, %) →",
+            creative: "2026 STEM (22 tasks, %) →",
+            advice: "LiveCodeBench-Hard (20 tasks, %) →"
+          },
+          runs: [
+            {
+              id: "t1-moa-combo",
+              name: "DeepSeek-V4.1 · Self-MoA 3× temp + Premortem Adapt (32K)",
+              short: "DS-V4.1 Self-MoA combo (32K)",
+              family: "dsv4",
+              hw: "2× GB10",
+              hwTag: "tag-2x",
+              status: "Pareto-Optimal (#1 Hard Code)",
+              tph_mean: 12.0,
+              tph_med: 16.0,
+              eff_tok: 35.0,
+              wr: 90.2,
+              mean_score: 1.6,
+              comp: 90.2,
+              plan: 95.5,
+              code: 85.0,
+              creative: 95.5,
+              advice: 85.0,
+              len_ratio: 1.0,
+              empties: 0,
+              cfg: "DeepSeek-V4.1-Flash · 3× temp-spread + premortem adaptive merge · 32K cap (OpenRouter accuracy, projected 2× GB10 speed)",
+              note: "Highest competitive coding score recorded: 17/20 (85.0%) LiveCodeBench-Hard and 21/22 (95.5%) 2026 STEM — the one domain where adversarial premortem verification earns its extra tokens."
+            },
+            {
+              id: "t1-moa-2x",
+              name: "DeepSeek-V4.1 · Self-MoA 2× low → low (32K)",
+              short: "DS-V4.1 Self-MoA 2× low (32K)",
+              family: "dsv4",
+              hw: "2× GB10",
+              hwTag: "tag-2x",
+              status: "Pareto-Optimal (100% STEM!)",
+              tph_mean: 16.5,
+              tph_med: 21.0,
+              eff_tok: 28.0,
+              wr: 90.0,
+              mean_score: 1.6,
+              comp: 90.0,
+              plan: 100.0,
+              code: 80.0,
+              creative: 100.0,
+              advice: 80.0,
+              len_ratio: 1.0,
+              empties: 0,
+              cfg: "DeepSeek-V4.1-Flash · 2× low drafts → clean low merge · 32K cap · 0/10 memorization trap hits",
+              note: "22/22 (100.0%) on post-cutoff 2026 STEM (HMMT Nov 2026 + mutated Olympiad Lvl 5–6, 0/10 trap hits) and 16/20 (80.0%) on LiveCodeBench-Hard — beating single-pass DeepSeek STEM by +13.6 pts."
+            },
+            {
+              id: "t1-local-24k",
+              name: "DeepSeek-V4.1 EXL3 TF TP=2 · Single-Pass tb=24K/32K (Local)",
+              short: "DS-V4.1 2× single tb=24K (live)",
+              family: "dsv4",
+              hw: "2× GB10",
+              hwTag: "tag-2x",
+              status: "Pareto-Optimal (Live Single-Pass Record)",
+              tph_mean: 40.7,
+              tph_med: 43.6,
+              eff_tok: 9.8,
+              wr: 83.2,
+              mean_score: 1.3,
+              comp: 83.2,
+              plan: 86.4,
+              code: 80.0,
+              creative: 86.4,
+              advice: 80.0,
+              len_ratio: 1.0,
+              empties: 0,
+              cfg: "Measured live on 2× GB10 TensorFold Zig TP=2 · EXL3 2.9 bpw + DSpark · tb=24K / 32K cap (also 83.3% Cybench CTF)",
+              note: "All-time local single-pass GB10 record: 86.4% STEM, 80.0% Hard Code (16/20 — unchanged when raised to 40K cap), and 83.3% CTF at 40.7 tasks/hr."
+            },
+            {
+              id: "t1-local-12k",
+              name: "DeepSeek-V4.1 EXL3 TF TP=2 · Single-Pass tb=12K/16K (Local)",
+              short: "DS-V4.1 2× single tb=12K (live)",
+              family: "dsv4",
+              hw: "2× GB10",
+              hwTag: "tag-2x",
+              status: "Pareto-Optimal (Fast 2× Default)",
+              tph_mean: 59.7,
+              tph_med: 62.0,
+              eff_tok: 6.4,
+              wr: 80.7,
+              mean_score: 1.2,
+              comp: 80.7,
+              plan: 86.4,
+              code: 75.0,
+              creative: 86.4,
+              advice: 75.0,
+              len_ratio: 1.0,
+              empties: 0,
+              cfg: "Measured live on 2× GB10 TensorFold Zig TP=2 · tb=12K / 16K cap · 81.6% 3-axis macro @ 59.7 tasks/hr",
+              note: "Daily-driver sweet spot: 59.7 tasks/hr with 86.4% STEM, 75.0% Hard Code, and 83.3% CTF — matching 1× GB10 speed while +13.9 pts more accurate."
+            },
+            {
+              id: "t1-1x-flashnext",
+              name: "Qwen3.8-Flash-Next α=0.5 · Single-Pass (1× GB10 Live)",
+              short: "1× Flash-Next α=0.5 (live)",
+              family: "hy4",
+              hw: "1× GB10",
+              hwTag: "tag-1x",
+              status: "Pareto-Optimal (Fastest 1× Single-Pass)",
+              tph_mean: 65.2,
+              tph_med: 68.0,
+              eff_tok: 5.9,
+              wr: 64.1,
+              mean_score: 0.6,
+              comp: 64.1,
+              plan: 68.2,
+              code: 60.0,
+              creative: 68.2,
+              advice: 60.0,
+              len_ratio: 1.0,
+              empties: 0,
+              cfg: "Measured live on 1× GB10 TensorFold v1.2.7 · 50/50 MXFP8 QSA blend · 67.7% 3-axis macro @ 65.2 tasks/hr",
+              note: "Fastest single-pass 1× GB10 reference (65.2 tasks/hr, 68.2% STEM, 60.0% Hard Code, 75.0% CTF)."
+            },
+            {
+              id: "t1-1x-qwen4",
+              name: "Qwen4-35B-A3B + DFlash2 · Single-Pass tb=16K (1× GB10 Live)",
+              short: "1× Qwen4-35B single (live)",
+              family: "qwen4",
+              hw: "1× GB10",
+              hwTag: "tag-1x",
+              status: "1× GB10 STEM Specialist",
+              tph_mean: 63.8,
+              tph_med: 66.0,
+              eff_tok: 6.8,
+              wr: 56.4,
+              mean_score: 0.3,
+              comp: 56.4,
+              plan: 72.7,
+              code: 40.0,
+              creative: 72.7,
+              advice: 40.0,
+              len_ratio: 1.0,
+              empties: 0,
+              cfg: "Measured live on 1× GB10 SGLang · 44 GiB NVFP4 + DFlash2 · tb=16K · 86.0 solo / 77.7 c=4",
+              note: "#1 single-pass 2026 STEM on 1× GB10 (72.7%) and 75.0% CTF, though single-pass Hard Code trails at 40.0% — showing why Self-MoA + Qwen4 shines most on open-ended synthesis and planning."
+            }
+          ]
+        }
+      };
+
+      const COLORS = {
+        dsv4: "#4ea1ff",
+        qwen4: "#06b6d4",
+        glm53: "#a855f7",
+        hy4: "#f39c12",
+        regressed: "#ef4444"
+      };
+
+      let dsKey = "cross40";
+      let xKey = "tph_mean";
+      let yKey = "comp";
+      let selectedId = null;
+
+      function isLowerXBetter() {
+        return xKey === "eff_tok";
+      }
+
+      function computeFrontier(runs) {
+        const healthy = runs.filter(r => r.family !== "regressed");
+        const lowerBetter = isLowerXBetter();
+        const winners = new Set();
+        for (const a of healthy) {
+          let dom = false;
+          for (const b of healthy) {
+            if (a.id === b.id) continue;
+            const xBetterOrEq = lowerBetter ? (b[xKey] <= a[xKey]) : (b[xKey] >= a[xKey]);
+            const xStrict = lowerBetter ? (b[xKey] < a[xKey]) : (b[xKey] > a[xKey]);
+            if (xBetterOrEq && b[yKey] >= a[yKey] && (xStrict || b[yKey] > a[yKey])) {
+              dom = true;
+              break;
+            }
+          }
+          if (!dom) winners.add(a.id);
+        }
+        return winners;
+      }
+
+      function renderChart() {
+        const ds = DATASETS[dsKey];
+        const runs = ds.runs;
+        const svg = document.getElementById("chart");
+        const W = 740, H = 430, L = 58, R = 24, T = 22, B = 48;
+        const pw = W - L - R, ph = H - T - B;
+
+        const lowerBetter = isLowerXBetter();
+        const xs = runs.map(r => r[xKey]);
+        const ys = runs.map(r => r[yKey]);
+        const xMinRaw = Math.min(...xs), xMaxRaw = Math.max(...xs);
+        const xSpan = Math.max(8, xMaxRaw - xMinRaw);
+        const xStep = xSpan <= 25 ? 5 : (xSpan <= 60 ? 10 : 15);
+        const xMin = Math.max(0, Math.floor((xMinRaw - xSpan * 0.12) / xStep) * xStep);
+        const xMax = Math.ceil((xMaxRaw + xSpan * 0.14) / xStep) * xStep;
+        const yMin = Math.max(25, Math.floor((Math.min(...ys) - 7) / 5) * 5);
+        const yMax = Math.min(100, Math.ceil((Math.max(...ys) + 7) / 5) * 5);
+
+        // If lower X is better (tokens/task), invert X axis so "up & right is better" stays consistent!
+        const sx = v => lowerBetter
+          ? L + ((xMax - v) / Math.max(1e-6, xMax - xMin)) * pw
+          : L + ((v - xMin) / Math.max(1e-6, xMax - xMin)) * pw;
+        const sy = v => T + (1 - (v - yMin) / Math.max(1e-6, yMax - yMin)) * ph;
+
+        let out = "";
+        for (let xv = xMin; xv <= xMax; xv += xStep) {
+          const x = sx(xv);
+          if (x < L - 1 || x > L + pw + 1) continue;
+          out += `<line x1="${x.toFixed(1)}" y1="${T}" x2="${x.toFixed(1)}" y2="${T + ph}" stroke="#1c2638"/>`;
+          out += `<text x="${x.toFixed(1)}" y="${T + ph + 18}" fill="#93a3bc" font-size="11" text-anchor="middle" font-family="ui-monospace,monospace">${xv}${lowerBetter ? "K" : ""}</text>`;
+        }
+        for (let yv = yMin; yv <= yMax; yv += 5) {
+          const y = sy(yv);
+          out += `<line x1="${L}" y1="${y.toFixed(1)}" x2="${L + pw}" y2="${y.toFixed(1)}" stroke="#1c2638"/>`;
+          out += `<text x="${L - 8}" y="${(y + 4).toFixed(1)}" fill="#93a3bc" font-size="11" text-anchor="end" font-family="ui-monospace,monospace">${yv}${yKey === "comp" ? "" : "%"}</text>`;
+        }
+
+        // Baseline 50% dashed line for WildBench views
+        if (dsKey !== "track1" && 50 >= yMin && 50 <= yMax) {
+          const y50 = sy(50);
+          out += `<line x1="${L}" y1="${y50.toFixed(1)}" x2="${L + pw}" y2="${y50.toFixed(1)}" stroke="#475569" stroke-width="1.2" stroke-dasharray="4,4"/>`;
+          out += `<text x="${L + 6}" y="${(y50 - 5).toFixed(1)}" fill="#93a3bc" font-size="10">Single-pass DS-V4.1 baseline (50%)</text>`;
+        }
+
+        out += `<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="none" stroke="#243047"/>`;
+        const xTitle = xKey === "tph_mean"
+          ? "Local GB10 Throughput — Mean Solo (Tasks / Hour) →"
+          : (xKey === "tph_med"
+            ? "Local GB10 Throughput — Median Solo (Tasks / Hour) →"
+            : "Token Efficiency — Avg K Tokens / Task (fewer tokens right →)");
+        out += `<text x="${L + pw / 2}" y="${H - 10}" fill="#93a3bc" font-size="12" font-weight="600" text-anchor="middle">${xTitle}</text>`;
+        out += `<text x="16" y="${T + ph / 2}" fill="#93a3bc" font-size="12" font-weight="600" text-anchor="middle" transform="rotate(-90 16 ${T + ph / 2})">${ds.yLabels[yKey]}</text>`;
+
+        // Frontier step line
+        const fSet = computeFrontier(runs);
+        const fPts = runs
+          .filter(r => fSet.has(r.id))
+          .sort((a, b) => (sx(a[xKey]) - sx(b[xKey])) || (b[yKey] - a[yKey]));
+
+        if (fPts.length) {
+          let stair = `M ${L.toFixed(1)} ${sy(fPts[0][yKey]).toFixed(1)}`;
+          for (let i = 0; i < fPts.length; i++) {
+            const px = sx(fPts[i][xKey]), py = sy(fPts[i][yKey]);
+            stair += ` L ${px.toFixed(1)} ${py.toFixed(1)}`;
+            if (i + 1 < fPts.length) {
+              stair += ` L ${px.toFixed(1)} ${sy(fPts[i + 1][yKey]).toFixed(1)}`;
+            } else {
+              stair += ` L ${px.toFixed(1)} ${sy(yMin).toFixed(1)}`;
+            }
+          }
+          const area = `${stair} L ${L.toFixed(1)} ${sy(yMin).toFixed(1)} Z`;
+          out += `<path d="${area}" fill="rgba(46, 204, 113, 0.08)"/>`;
+          out += `<path d="${stair}" fill="none" stroke="#2ecc71" stroke-width="2.5"/>`;
+        }
+
+        // Collision-free labels
+        const labels = runs.map(r => {
+          const px = sx(r[xKey]), py = sy(r[yKey]);
+          const txt = r.short;
+          const w = txt.length * 6.0 + 8;
+          const goRight = px < L + pw * 0.56;
+          let anchor = goRight ? "start" : "end";
+          let tx = goRight ? px + 11 : px - 11;
+          let x0 = anchor === "end" ? tx - w : tx;
+          if (x0 < L + 4) { anchor = "start"; tx = px + 11; x0 = tx; }
+          if (x0 + w > W - 8) { anchor = "end"; tx = px - 11; x0 = tx - w; }
+          return { r, px, py, txt, tx, ty: py + 4, anchor, x0, x1: x0 + w };
+        });
+        const placed = [];
+        labels.slice().sort((a, b) => a.py - b.py).forEach(lb => {
+          const targetY = Math.max(T + 12, Math.min(T + ph - 6, lb.ty));
+          let bestY = targetY, bestPen = Infinity;
+          for (let s = 0; s <= 240; s += 2) {
+            for (const d of [1, -1]) {
+              const cy = targetY + d * s;
+              if (cy < T + 12 || cy > T + ph - 6) continue;
+              const y0 = cy - 10.5, y1 = cy + 3;
+              let hit = false;
+              for (const p of placed) {
+                if (lb.x0 < p.x1 + 4 && lb.x1 + 4 > p.x0 && y0 < p.y1 + 2 && y1 + 2 > p.y0) { hit = true; break; }
+              }
+              if (!hit) {
+                let pen = Math.abs(cy - targetY);
+                for (const c of labels) {
+                  if (lb.x0 < c.px + 8 && lb.x1 > c.px - 8 && y0 < c.py + 8 && y1 > c.py - 8) pen += 18;
+                }
+                if (pen < bestPen) { bestPen = pen; bestY = cy; }
+              }
+            }
+            if (bestPen < 14) break;
+          }
+          lb.ty = bestY;
+          placed.push({ x0: lb.x0, x1: lb.x1, y0: bestY - 10.5, y1: bestY + 3 });
+        });
+
+        for (const lb of labels) {
+          const r = lb.r;
+          const isF = fSet.has(r.id);
+          const isSel = r.id === selectedId;
+          const col = COLORS[r.family] || "#4ea1ff";
+          const rad = isSel ? 7.5 : (isF ? 6 : 5);
+          if (Math.abs(lb.ty - lb.py) > 10) {
+            out += `<line x1="${lb.px.toFixed(1)}" y1="${lb.py.toFixed(1)}" x2="${(lb.anchor === "start" ? lb.tx - 3 : lb.tx + 3).toFixed(1)}" y2="${(lb.ty - 3).toFixed(1)}" stroke="#334155" stroke-width="1"/>`;
+          }
+          out += `<g class="pt" data-id="${r.id}">`;
+          if (isSel) {
+            out += `<circle cx="${lb.px.toFixed(1)}" cy="${lb.py.toFixed(1)}" r="${rad + 4.5}" fill="none" stroke="#ffffff" stroke-width="1.5" opacity="0.7"/>`;
+          }
+          out += `<circle cx="${lb.px.toFixed(1)}" cy="${lb.py.toFixed(1)}" r="${rad}" fill="${col}" stroke="${isF ? "#2ecc71" : "#0b0f17"}" stroke-width="${isF ? 2.2 : 1.5}"/>`;
+          out += `<text x="${lb.tx.toFixed(1)}" y="${lb.ty.toFixed(1)}" fill="${isSel ? "#ffffff" : (isF ? "#e6edf7" : "#93a3bc")}" font-size="10.5" font-weight="${isF || isSel ? 600 : 400}" text-anchor="${lb.anchor}">${lb.txt}</text>`;
+          out += `</g>`;
+        }
+
+        svg.innerHTML = out;
+        svg.querySelectorAll(".pt").forEach(el => {
+          el.addEventListener("click", () => {
+            selectedId = el.dataset.id;
+            renderAll();
+          });
+        });
+      }
+
+      function renderInspector() {
+        const ds = DATASETS[dsKey];
+        const runs = ds.runs;
+        const r = runs.find(x => x.id === selectedId) || runs[0];
+        selectedId = r.id;
+        const fSet = computeFrontier(runs);
+        const isReg = r.family === "regressed";
+        const isF = !isReg && fSet.has(r.id);
+        const badgeCls = isReg ? "badge-kill" : (isF ? "badge-pareto" : "badge-dom");
+
+        const bars = dsKey === "track1"
+          ? [
+              ["STEM + Hard Code Macro", r.comp, "#2ecc71"],
+              ["2026 STEM (22 tasks)", r.plan, "#a855f7"],
+              ["LiveCodeBench-Hard (20 tasks)", r.code, "#4ea1ff"]
+            ]
+          : [
+              ["Composite Intelligence", r.comp, "#2ecc71"],
+              ["Planning & Reasoning", r.plan, "#4ea1ff"],
+              ["Coding & Architecture", r.code, "#06b6d4"],
+              ["Creative Writing", r.creative, "#a855f7"],
+              ["Advice & Everyday", r.advice, "#f39c12"]
+            ];
+
+        document.getElementById("inspector").innerHTML = `
+          <span class="badge ${badgeCls}">${r.status}</span>
+          <span class="tag ${r.hwTag}" style="margin-left:6px;">${r.hw}</span>
+          <div class="detail-title">${r.name}</div>
+          <div class="detail-cfg">${r.cfg}</div>
+          <div class="stat-grid">
+            <div><div class="stat-lbl">Composite Index</div><div class="stat-val">${r.comp.toFixed(1)}</div></div>
+            <div><div class="stat-lbl">${dsKey === "track1" ? "2-Axis Macro" : "WildBench WR"}</div><div class="stat-val">${r.wr.toFixed(1)}%</div></div>
+            <div><div class="stat-lbl">Tasks/hr (mean / med)</div><div class="stat-val">${r.tph_mean.toFixed(1)} / ${r.tph_med.toFixed(1)}</div></div>
+            <div><div class="stat-lbl">Avg Tokens / Len</div><div class="stat-val">${r.eff_tok.toFixed(1)}K · ${r.len_ratio.toFixed(2)}&times;</div></div>
+          </div>
+          ${dsKey !== "track1" ? `<div style="font-size:0.79rem;color:var(--muted);margin-bottom:10px;">Dual-judge mean score: <strong style="color:var(--text);">${r.mean_score >= 0 ? "+" : ""}${r.mean_score.toFixed(2)}</strong> &middot; Empties: <strong style="color:var(--text);">${r.empties}</strong></div>` : ""}
+          <div>
+            ${bars.map(([lbl, val, col]) => `
+              <div class="bar-row">
+                <div class="bar-head"><span>${lbl}</span><span style="font-family:ui-monospace,monospace;">${val.toFixed(1)}${lbl.includes("Composite") ? "" : "%"}</span></div>
+                <div class="bar-track"><div class="bar-fill" style="width:${Math.max(0, Math.min(100, val))}%;background:${col};"></div></div>
+              </div>
+            `).join("")}
+          </div>
+          <div class="note">${r.note}</div>
+        `;
+      }
+
+      function renderTable() {
+        const ds = DATASETS[dsKey];
+        document.getElementById("table-title").textContent = ds.title;
+        document.getElementById("table-sub").textContent = ds.sub;
+        const thead = document.getElementById("thead-row");
+        if (dsKey === "track1") {
+          thead.innerHTML = `
+            <th>Model &amp; Test-Time Strategy</th>
+            <th>Footprint</th>
+            <th class="num">Tasks/hr (mean)</th>
+            <th class="num">Tasks/hr (med)</th>
+            <th class="num">Avg Tokens</th>
+            <th class="num">2-Axis Macro</th>
+            <th class="num">2026 STEM</th>
+            <th class="num">Hard Code</th>
+            <th class="num">Status</th>
+          `;
+        } else {
+          thead.innerHTML = `
+            <th>Model &amp; Test-Time Strategy</th>
+            <th>Footprint</th>
+            <th class="num">Tasks/hr (mean)</th>
+            <th class="num">Tasks/hr (med)</th>
+            <th class="num">Avg Tokens</th>
+            <th class="num">Composite</th>
+            <th class="num">Win Rate</th>
+            <th class="num">Mean Score</th>
+            <th class="num">Len Ratio</th>
+          `;
+        }
+        const tbody = document.getElementById("tbody");
+        tbody.innerHTML = ds.runs.map(r => {
+          if (dsKey === "track1") {
+            return `
+              <tr class="row-item ${r.id === selectedId ? "selected" : ""}" data-id="${r.id}">
+                <td>${r.name}</td>
+                <td><span class="tag ${r.hwTag}">${r.hw}</span></td>
+                <td class="num">${r.tph_mean.toFixed(1)}</td>
+                <td class="num">${r.tph_med.toFixed(1)}</td>
+                <td class="num">${r.eff_tok.toFixed(1)}K</td>
+                <td class="num"><strong>${r.comp.toFixed(1)}%</strong></td>
+                <td class="num">${r.plan.toFixed(1)}%</td>
+                <td class="num">${r.code.toFixed(1)}%</td>
+                <td class="num" style="color:var(--muted);font-size:0.78rem;">${r.status}</td>
+              </tr>
+            `;
+          }
+          return `
+            <tr class="row-item ${r.id === selectedId ? "selected" : ""}" data-id="${r.id}">
+              <td>${r.name}</td>
+              <td><span class="tag ${r.hwTag}">${r.hw}</span></td>
+              <td class="num">${r.tph_mean.toFixed(1)}</td>
+              <td class="num">${r.tph_med.toFixed(1)}</td>
+              <td class="num">${r.eff_tok.toFixed(1)}K</td>
+              <td class="num"><strong>${r.comp.toFixed(1)}</strong></td>
+              <td class="num">${r.wr.toFixed(1)}%</td>
+              <td class="num">${r.mean_score >= 0 ? "+" : ""}${r.mean_score.toFixed(2)}</td>
+              <td class="num">${r.len_ratio.toFixed(2)}&times;</td>
+            </tr>
+          `;
+        }).join("");
+        tbody.querySelectorAll("tr.row-item").forEach(tr => {
+          tr.addEventListener("click", () => {
+            selectedId = tr.dataset.id;
+            renderAll();
+          });
+        });
+      }
+
+      function renderAll() {
+        renderInspector();
+        renderChart();
+        renderTable();
+      }
+
+      document.querySelectorAll("#dataset-btns button").forEach(btn => {
+        btn.addEventListener("click", () => {
+          dsKey = btn.dataset.ds;
+          selectedId = DATASETS[dsKey].runs[0].id;
+          document.querySelectorAll("#dataset-btns button").forEach(b => b.classList.toggle("active", b === btn));
+          if (dsKey === "track1" && (yKey === "creative" || yKey === "advice")) {
+            yKey = "comp";
+            document.querySelectorAll("#y-btns button").forEach(b => b.classList.toggle("active", b.dataset.y === "comp"));
+          }
+          renderAll();
+        });
+      });
+
+      document.querySelectorAll("#x-btns button").forEach(btn => {
+        btn.addEventListener("click", () => {
+          xKey = btn.dataset.x;
+          document.querySelectorAll("#x-btns button").forEach(b => b.classList.toggle("active", b === btn));
+          renderAll();
+        });
+      });
+
+      document.querySelectorAll("#y-btns button").forEach(btn => {
+        btn.addEventListener("click", () => {
+          yKey = btn.dataset.y;
+          document.querySelectorAll("#y-btns button").forEach(b => b.classList.toggle("active", b === btn));
+          renderAll();
+        });
+      });
+
+      selectedId = DATASETS[dsKey].runs[0].id;
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

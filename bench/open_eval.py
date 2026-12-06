@@ -361,20 +361,22 @@ def run_strategy(
         "self_moa_2x_low",
         "self_moa_fast",
         "self_moa_3x_temp",
+        "self_moa_3x_high",
         "self_moa_3x_adapt",
         "self_moa_combo",
         "genselect",
     ):
-        # Pass 1: N parallel independent low drafts
+        # Pass 1: N parallel independent drafts
         if strategy == "self_moa_2x_low":
             draft_temps = [0.75, 0.75]
-        elif strategy in ("self_moa_3x_temp", "self_moa_combo"):
+        elif strategy in ("self_moa_3x_temp", "self_moa_3x_high", "self_moa_combo"):
             draft_temps = [0.4, 0.7, 1.0]
         elif strategy in ("self_moa_fast", "self_moa_3x_adapt"):
             draft_temps = [0.75, 0.75, 0.75]
         else:
             draft_temps = [0.75] * n_samples
         eff_n = len(draft_temps)
+        draft_effort = "high" if strategy == "self_moa_3x_high" else "low"
         use_low_synth = strategy in ("self_moa_2x_low", "self_moa_fast", "self_moa_3x_temp")
         synth_effort = "low" if use_low_synth else "high"
         synth_max_tok = max_tokens_low if use_low_synth else max_tokens_high
@@ -384,8 +386,8 @@ def run_strategy(
                 model=model,
                 messages=conv,
                 temperature=draft_temps[idx],
-                max_tokens=max_tokens_low,
-                reasoning_effort="low",
+                max_tokens=max_tokens_high if draft_effort == "high" else max_tokens_low,
+                reasoning_effort=draft_effort,
             )
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=eff_n) as pool:
@@ -401,6 +403,7 @@ def run_strategy(
             "self_moa_2x_low",
             "self_moa_fast",
             "self_moa_3x_temp",
+            "self_moa_3x_high",
             "self_moa_3x_adapt",
             "self_moa_combo",
         ):
@@ -965,6 +968,7 @@ def main(argv: list[str] | None = None) -> int:
             "self_moa_2x_low",
             "self_moa_fast",
             "self_moa_3x_temp",
+            "self_moa_3x_high",
             "self_moa_3x_adapt",
             "self_moa_combo",
             "genselect",

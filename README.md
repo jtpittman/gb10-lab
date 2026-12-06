@@ -7,6 +7,7 @@ Benchmarks, TensorFold CUDA/Zig patches, sidecar utilities, and serving configs 
 Interactive charts (hover breakdown + X/Y axis toggles):
 - **1× GB10 (`121 GiB`):** <https://jtpittman.github.io/gb10-lab/> ([`docs/index.html`](docs/index.html))
 - **2× GB10 `TP=2` (`243 GiB`):** <https://jtpittman.github.io/gb10-lab/2x-gb10.html> ([`docs/2x-gb10.html`](docs/2x-gb10.html))
+- **Test-Time Compute & Harness (Self-MoA + Pi setup):** <https://jtpittman.github.io/gb10-lab/ttc-harness.html> ([`docs/ttc-harness.html`](docs/ttc-harness.html))
 
 ## Test system
 
