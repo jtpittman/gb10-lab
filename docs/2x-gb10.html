@@ -109,7 +109,7 @@
             <td class="num"><strong>77.3%</strong></td>
             <td class="num"><strong>60.0%</strong></td>
             <td class="num"><strong>83.3%</strong></td>
-            <td><strong>Measured local <code>2&times; GB10</code> TensorFold Zig <code>TP=2</code> (dual-rail CX7 RoCEv2, 39s cold load):</strong> <strong><code>87.2</code> solo</strong> (<code>4.22</code> tok/rnd) &middot; <strong><code>992.9</code> cold 15K prefill</strong> (Engram over CX7 NFS on rank 1) &middot; <strong><code>35.9 / 33.6</code> c=4 (<code>111.4</code> agg)</strong> &middot; <strong><code>127.1</code> c=8 agg</strong> &middot; <code>262K</code> ctx. <strong>ALL-TIME LOCAL GB10 RECORD: <code>83.2%</code> @ <code>40.7 t/hr</code></strong> (<code>tb=24K/32K</code>: <strong><code>86.4%</code> STEM, <code>80.0%</code> Code, <code>83.3%</code> CTF</strong> — beats OpenRouter BF16 by <code>+9.7 pts</code>!) &amp; <strong><code>81.6%</code> @ <code>59.7 t/hr</code></strong> (<code>tb=12K/16K</code>, <code>5.1&times;</code> faster than layer-split!). Also unlocked <code>llama.cpp</code> dual-rail NCCL <code>TP=2</code> on <code>IQ2_XXS</code> (<code>42.2</code> solo, <code>412.9</code> prefill, <code>50.5</code> c=8 agg, <code>2.03&times;</code> prefill over layer-split).</td>
+            <td><strong>Measured local <code>2&times; GB10</code> TensorFold Zig <code>TP=2</code> (dual-rail CX7 RoCEv2, 39s cold load):</strong> <strong><code>87.2</code> solo</strong> (<code>4.22</code> tok/rnd) &middot; <strong><code>992.9</code> cold 15K prefill</strong> (Engram over CX7 NFS on rank 1) &middot; <strong><code>35.9 / 33.6</code> c=4 (<code>111.4</code> agg)</strong> &middot; <strong><code>127.1</code> c=8 agg</strong> &middot; <code>262K</code> ctx. <strong>ALL-TIME LOCAL GB10 RECORD: <code>83.2%</code> 54-task / <code>54.1%</code> 85-task full @ <code>40.7–43.6 t/hr</code></strong> (<code>tb=24K/32K</code>: <strong><code>86.4%</code> STEM [<code>59.4%</code> full], <code>80.0%</code> Code [<code>50.0%</code> full], <code>83.3%</code> CTF [<code>52.9%</code> full]</strong> — beats OpenRouter BF16 by <code>+9.7 pts</code> &amp; 1&times; GB10 85-task record by <code>+9.0 pts</code>!) &amp; <strong><code>81.6%</code> @ <code>59.7 t/hr</code></strong> (<code>tb=12K/16K</code>, <code>5.1&times;</code> faster than layer-split!). Also unlocked <code>llama.cpp</code> dual-rail NCCL <code>TP=2</code> on <code>IQ2_XXS</code> (<code>42.2</code> solo, <code>412.9</code> prefill, <code>50.5</code> c=8 agg, <code>2.03&times;</code> prefill over layer-split).</td>
           </tr>
           <tr>
             <td><strong><code>hy4-flash</code></strong> (MLA + sliding window · <code>1&times; GB10</code>)</td>
@@ -156,12 +156,12 @@
         tps: 35.9,
         p10: 33.6,
         comp: 83.2,
-        full: null,
+        full: 54.1,
         stem: 86.4,
         code: 80.0,
         ctf: 83.3,
         cfg: "2× GB10 TensorFold Zig TP=2 (dual-rail 200GbE CX7 RoCEv2, 39s load) · Mia EXL3 EAQ v1 2.9 bpw (196 GiB + 203G Engram) + DSpark · 262K ctx · --thinking-budget 24576 (8K output headroom) · --drop-reasoning-history · effort=low · temp=0.6 · 32K cap",
-        note: "ALL-TIME SINGLE-PASS LOCAL GB10 RECORD (83.2% macro — +9.7 pts over unquantized cloud OpenRouter BF16 73.5%, +15.5 pts over 1× GB10 Flash-Next α=0.5 67.7%, +13.2 pts over prior llama.cpp layer-split record 70.0%, and +2.2 pts over 1× GB10 multi-pass verified TTC in a single /v1 pass!). Sets #1 local Hard Code (80.0%, 16/20, +20 pts over OpenRouter BF16), ties #1 2026 STEM (86.4%, 19/22), and ties #1 Cybench CTF (83.3%, 10/12) at 40.7 tasks/hr (122.3 tok/s sustained agg across 80 min).",
+        note: "ALL-TIME SINGLE-PASS LOCAL GB10 RECORD on both 54-task fast (83.2% @ 40.7 t/hr — +9.7 pts over OpenRouter BF16 73.5%, +15.5 pts over 1× GB10 Flash-Next α=0.5 67.7%, +2.2 pts over 1× GB10 multi-pass TTC in a single /v1 pass!) AND 85-task full (54.1% @ 43.6 t/hr, 125.5 tok/s sustained agg across 117 min — +9.0 pts over 1× GB10 Flash-Next α=0.5 45.1%!). Sets #1 local Hard Code (80.0% fast / 50.0% full), #1 full 32-task 2026 STEM (59.4% full / 86.4% fast, +18.8 pts over Flash-Next full), and #1 Cybench CTF (83.3% fast / 52.9% full).",
         dx: 8,
         dy: -14
       },
