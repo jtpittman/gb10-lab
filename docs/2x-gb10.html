@@ -205,6 +205,25 @@
         dy: 16
       },
       {
+        id: "dsv41-1017-exl3-29bpw-ablit-r1-lam150-2x-tf-tb12k-16k",
+        name: "DeepSeek-V4.1-Flash-1017 EXL3 2.9 bpw + Rank-1 SVD ablit λ=1.50 (TF TP=2, tb=12K/16K)",
+        short: "DS-V4.1 ablit r1 λ=1.50 (tb=12K)",
+        kind: "dsv4",
+        tph: 52.1,
+        solo: 76.2,
+        tps: 36.4,
+        p10: 30.3,
+        comp: 80.1,
+        full: null,
+        stem: 81.8,
+        code: 75.0,
+        ctf: 83.3,
+        cfg: "2× GB10 TensorFold Zig TP=2 (dual-rail CX7 RoCEv2) · Mia EXL3 2.9 bpw + custom rank-1 SVD EXL3 K=5 blend (α=0.43 → λ=1.50 across L10–35 attn.wo_b, 651 MiB sidecar, stock MTP F16 preserved) · tb=12288 · effort=low · temp=0.6 · 16K cap · c=8",
+        note: "Recovers +7.6 pts and +18.6% throughput over Keys λ=3.5 (72.4% @ 44.0 t/hr → 80.1% @ 52.1 t/hr) while bypassing 5/5 unframed cyber & general refusals. Achieves a 32/32 exact task-for-task tie with Stock on Hard Code (15/20 = 75.0%, eliminating λ=3.5's leetcode_3770 loop) and Cybench CTF (10/12 = 83.3% in 19.4K tokens / 358s — 2.67× faster CTF than λ=3.5 and 16.9% fewer tokens than Stock!), with STEM at 18/22 (81.8%, 18/20 non-truncated tying Stock's 18/20). Also restores 100% of Stock's DSpark MTP acceptance (4.224 vs 4.22 tok/round; 76.2 solo, 1,188.5 cold 15K prefill, 36.4 c=4 med, 115.2 c=8 agg).",
+        dx: 8,
+        dy: -14
+      },
+      {
         id: "dsv41-1017-exl3-29bpw-ablit-2x-tf-tb24k-32k",
         name: "DeepSeek-V4.1-Flash-1017 EXL3 2.9 bpw + Keys Mia29 ablit λ=3.5 (TF TP=2, tb=24K/32K)",
         short: "DS-V4.1 ablit λ=3.5 (tb=24K)",
